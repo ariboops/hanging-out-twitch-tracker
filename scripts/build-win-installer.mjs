@@ -19,8 +19,8 @@ function readPackageJson() {
   return JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
 }
 
-function readPackageVersion() {
-  return readPackageJson().version;
+function electronBuilderRequire() {
+  return createRequire(require.resolve('electron-builder'));
 }
 
 function loadBuilderConfig() {
@@ -40,68 +40,41 @@ function loadBuilderConfig() {
   return builderConfig;
 }
 
-function expandOutputDirectory(output, packageJson, builderConfig) {
-  const productName = builderConfig.productName || packageJson.productName || packageJson.name || '';
-  const authorName = typeof packageJson.author === 'string' ? packageJson.author : packageJson.author?.name || '';
-  const macros = {
-    name: packageJson.name || '',
-    version: packageJson.version || '',
-    productName,
-    productFilename: productName,
-    author: authorName,
-    companyName: authorName,
-  };
-  // electron-builder expands directories.output without an arch. Mirror its
-  // arch separator removal, then expand the common output path macros.
-  const withoutArch = output
-    .replace('-${arch}', '')
-    .replace(' ${arch}', '')
-    .replace('_${arch}', '')
-    .replace('/${arch}', '');
-  const expanded = withoutArch.replace(/\$\{([_a-zA-Z./*+]+)\}/g, (match, token) => {
-    if (token === 'os') return 'win';
-    if (token === 'arch') return '';
-    if (token === 'platform') return process.platform;
-    if (token === 'channel') return 'latest';
-    if (token.startsWith('env.')) {
-      const envName = token.slice('env.'.length);
-      const value = process.env[envName];
-      if (value == null) throw new Error(`electron-builder.cjs directories.output needs environment variable ${envName}.`);
-      return value;
-    }
-    if (Object.prototype.hasOwnProperty.call(macros, token)) return macros[token];
-    throw new Error(`electron-builder.cjs directories.output uses unsupported macro ${match}.`);
-  });
-  if (!expanded.trim()) throw new Error('electron-builder.cjs directories.output resolves to an empty path.');
-  return expanded.trim();
-}
-
-function resolveArtifactName(builderConfig, packageJson) {
+function resolveArtifactName(builderConfig, appInfo) {
   const configured = builderConfig.nsis?.artifactName || builderConfig.win?.artifactName || builderConfig.artifactName;
   if (typeof configured === 'string' && configured.trim()) return configured.trim();
   if (configured != null && configured !== '' && typeof configured !== 'string') {
     throw new Error('electron-builder.cjs artifactName must be a string.');
   }
-  const productName = builderConfig.productName || packageJson.productName || packageJson.name;
-  if (typeof productName !== 'string' || !productName.trim()) {
+  if (!appInfo.sanitizedProductName) {
     throw new Error('electron-builder.cjs needs a productName, win.artifactName, or package.json name for Windows installer cleanup.');
   }
   // Match electron-builder's default NSIS installer name for an x64 build.
   const defaultArch = builderConfig.win?.defaultArch || builderConfig.defaultArch || 'x64';
   const archSuffix = defaultArch === 'x64' ? '' : '-x64';
-  return '${productName} Setup ${version}' + archSuffix + '.${ext}';
+  return `${appInfo.sanitizedProductName} Setup \${version}${archSuffix}.$\{ext}`;
 }
 
 function loadCleanupConfig() {
   const builderConfig = loadBuilderConfig();
+  const builderRequire = electronBuilderRequire();
+  const { AppInfo } = builderRequire('app-builder-lib/out/appInfo.js');
+  const { expandMacro } = builderRequire('app-builder-lib/out/util/macroExpander.js');
+  const { normalizePackageData } = builderRequire('app-builder-lib/out/util/normalizePackageData.js');
   const packageJson = readPackageJson();
+  const metadata = { ...packageJson };
+  normalizePackageData(metadata);
+  const appInfo = new AppInfo({ metadata, config: builderConfig, devMetadata: metadata, framework: {} }, null, builderConfig.win ?? null, false);
   const output = builderConfig.directories?.output ?? 'dist';
   if (typeof output !== 'string' || !output.trim()) {
     throw new Error('electron-builder.cjs directories.output must be a non-empty string for Windows installer cleanup.');
   }
+  const expandedOutput = expandMacro(output, null, appInfo, { os: 'win' });
+  if (!expandedOutput.trim()) throw new Error('electron-builder.cjs directories.output resolves to an empty path.');
   return {
-    directory: path.resolve(rootDir, expandOutputDirectory(output.trim(), packageJson, builderConfig)),
-    artifactName: resolveArtifactName(builderConfig, packageJson),
+    version: appInfo.version,
+    directory: path.resolve(rootDir, expandedOutput),
+    artifactName: resolveArtifactName(builderConfig, appInfo),
   };
 }
 
@@ -110,36 +83,22 @@ function escapeRegExp(value) {
 }
 
 function createWindowsInstallerMatcher(artifactName) {
-  const placeholderPattern = /\$\{([^}]+)\}/g;
-  let regexSource = '';
-  let cursor = 0;
-  let captureCount = 0;
-  let versionCapture = -1;
-  for (const match of artifactName.matchAll(placeholderPattern)) {
-    regexSource += escapeRegExp(artifactName.slice(cursor, match.index));
-    const token = match[1].trim();
-    if (token === 'ext') {
-      regexSource += 'exe';
-    } else {
-      captureCount += 1;
-      if (token === 'version') {
-        versionCapture = captureCount;
-        // Greedy matching keeps prerelease versions such as 1.0.1-beta intact.
-        regexSource += '(.+)';
-      } else {
-        regexSource += '([^/]+?)';
-      }
-    }
-    cursor = match.index + match[0].length;
+  const versionTokenCount = artifactName.split('${version}').length - 1;
+  if (versionTokenCount !== 1) {
+    throw new Error(`electron-builder.cjs artifactName must include \${version} once (received "${artifactName}").`);
   }
-  regexSource += escapeRegExp(artifactName.slice(cursor));
-  if (versionCapture === -1) {
-    throw new Error(`electron-builder.cjs win.artifactName must include \${version} (received "${artifactName}").`);
-  }
-  return {
-    versionCapture,
-    pattern: new RegExp(`^${regexSource}(?:\\.blockmap)?$`, 'i'),
-  };
+  const pattern = artifactName
+    .split(/(\$\{[^}]+\})/)
+    .map((part) => {
+      if (!/^\$\{[^}]+\}$/.test(part)) return escapeRegExp(part);
+      const token = part.slice(2, -1).trim();
+      if (token === 'version') return '(?<version>.+?)';
+      if (token === 'arch') return '(?:x64|ia32|arm64|armv7l|universal)';
+      if (token === 'ext') return 'exe';
+      return '.+?';
+    })
+    .join('');
+  return new RegExp(`^${pattern}(?:\\.blockmap)?$`, 'i');
 }
 
 /**
@@ -149,10 +108,11 @@ function createWindowsInstallerMatcher(artifactName) {
  * The output folder and installer name pattern come from electron-builder.cjs
  * unless directory and artifactName are passed explicitly.
  */
-export function removeOlderWindowsInstallers({ directory, version = readPackageVersion(), artifactName } = {}) {
-  const cleanupConfig = directory == null || artifactName == null ? loadCleanupConfig() : null;
+export function removeOlderWindowsInstallers({ directory, version, artifactName } = {}) {
+  const cleanupConfig = directory == null || artifactName == null || version == null ? loadCleanupConfig() : null;
   const targetDirectory = directory ?? cleanupConfig.directory;
   const installerArtifactName = artifactName ?? cleanupConfig.artifactName;
+  const targetVersion = String(version ?? cleanupConfig.version).toLowerCase();
   const matcher = createWindowsInstallerMatcher(installerArtifactName);
   let entries;
   try {
@@ -164,11 +124,10 @@ export function removeOlderWindowsInstallers({ directory, version = readPackageV
   const installerEntries = [];
   for (const entry of entries) {
     if (!entry.isFile()) continue;
-    const match = matcher.pattern.exec(entry.name);
-    if (match) installerEntries.push({ entry, versionInName: match[matcher.versionCapture] });
+    const match = matcher.exec(entry.name);
+    if (match) installerEntries.push({ entry, versionInName: match.groups.version });
   }
-  const currentVersion = String(version).toLowerCase();
-  const isCurrentVersion = (versionInName) => versionInName.toLowerCase() === currentVersion;
+  const isCurrentVersion = (versionInName) => versionInName.toLowerCase() === targetVersion;
   const hasCurrentInstaller = installerEntries.some(
     ({ entry, versionInName }) => isCurrentVersion(versionInName) && !entry.name.toLowerCase().endsWith('.blockmap'),
   );
@@ -190,7 +149,7 @@ function logRemovedInstallerFiles() {
 
 function runBuild() {
   const electronBuilderVersion = require('electron-builder/package.json').version;
-  const builderRequire = createRequire(require.resolve('electron-builder'));
+  const builderRequire = electronBuilderRequire();
   const { WineVmManager } = builderRequire('app-builder-lib/out/vm/WineVm.js');
   const { UninstallerReader } = builderRequire('app-builder-lib/out/targets/nsis/nsisUtil.js');
 

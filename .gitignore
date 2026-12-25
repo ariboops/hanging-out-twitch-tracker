@@ -6,5 +6,6 @@ release
 .env.*
 !.env.example
 *.log
+.tmp-win-helper-test-*
 .DS_Store
 shared/update-default.json
