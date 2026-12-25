@@ -214,15 +214,15 @@ export function Sidebar({
                   ) : (
                     <span className="hangout-avg-empty">No data yet</span>
                   )}
-                  {usualStart.label && (
-                    <div className="hangout-avg hangout-start" title={usualStart.title}>
-                      <span className="hangout-avg-label">
-                        <Clock3 size={13} aria-hidden="true" /> Usual start
-                      </span>
-                      <strong className="hangout-avg-value hangout-start-value">{usualStart.label}</strong>
-                    </div>
-                  )}
                 </div>
+                {usualStart.label && (
+                  <div className="hangout-avg hangout-start" title={usualStart.title}>
+                    <span className="hangout-avg-label">
+                      <Clock3 size={13} aria-hidden="true" /> Usual start
+                    </span>
+                    <strong className="hangout-avg-value hangout-start-value">{usualStart.label}</strong>
+                  </div>
+                )}
               </div>
 
               <div className="statement-block">

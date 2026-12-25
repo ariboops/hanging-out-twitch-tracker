@@ -3929,6 +3929,17 @@ body.is-resizing-column .col-resizer::after {
   }
 }
 
+@media (min-width: 961px) and (max-width: 1180px) {
+  .hangout-actions {
+    flex-direction: column;
+  }
+
+  .hangout-actions .btn {
+    flex: 0 0 auto;
+    width: 100%;
+  }
+}
+
 @media (max-width: 960px) {
   html,
   body,
