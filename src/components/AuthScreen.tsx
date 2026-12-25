@@ -12,8 +12,9 @@ import {
   Tv,
 } from 'lucide-react';
 import { api, errorMessage } from '../api';
-import { makeAvatar, AVATAR_SEED_COUNT } from '../lib/avatars';
+import { makeAvatar } from '../lib/avatars';
 import type { Meta, ToastTone } from '../types';
+import { AvatarPicker } from './AvatarPicker';
 
 interface AuthScreenProps {
   meta: Meta;
@@ -162,7 +163,7 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
                   <span>{friend.game}</span>
                 </div>
                 <div className="hero-preview-time">
-                  <span className="live-tag">LIVE</span>
+                  <span className="preview-live-dot" />
                   <span className="hero-time">{friend.liveFor}</span>
                 </div>
               </div>
@@ -237,23 +238,12 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
             {tab === 'signup' && (
               <div className="avatar-picker-block">
                 <span className="field-label">Pick your profile picture</span>
-                <div className="avatar-picker">
-                  {Array.from({ length: AVATAR_SEED_COUNT }, (_, seed) => {
-                    const preview = makeAvatar(displayName.trim() || 'You', seed);
-                    return (
-                      <button
-                        type="button"
-                        key={seed}
-                        className={`avatar-choice ${avatarSeed === seed ? 'is-selected' : ''}`}
-                        onClick={() => setAvatarSeed(seed)}
-                        aria-label={`Profile picture option ${seed + 1}`}
-                        aria-pressed={avatarSeed === seed}
-                      >
-                        <img src={preview} alt="" />
-                      </button>
-                    );
-                  })}
-                </div>
+                <AvatarPicker
+                  name={displayName.trim() || 'You'}
+                  value={avatarSeed}
+                  onChange={setAvatarSeed}
+                  disabled={busy}
+                />
               </div>
             )}
 

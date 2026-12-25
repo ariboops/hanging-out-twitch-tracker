@@ -1,7 +1,10 @@
 // Small API smoke test. Run against a disposable server:
 //   DATA_DIR=/tmp/ho-api-test node server/index.mjs --prod --host 127.0.0.1 --port 3101
 //   node scripts/api-smoke.mjs http://127.0.0.1:3101
+import fs from 'node:fs';
+
 const base = process.argv[2] || 'http://127.0.0.1:3101';
+const appVersion = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 let failures = 0;
 
 function check(name, condition, extra = '') {
@@ -107,6 +110,37 @@ res = await demo.call('/watchlist/orbitollie', { method: 'PATCH', body: { favori
 check('favorite can be removed', res.data.streamer.favorite === false);
 res = await demo.call('/watchlist/orbitollie', { method: 'PATCH', body: { favorite: true } });
 check('favorite can be added back', res.data.streamer.favorite === true);
+res = await demo.call('/watchlist/orbitollie', { method: 'PATCH', body: { nickname: '  Orbit   Buddy  ' } });
+check(
+  'a streamer nickname saves without changing the Twitch name',
+  res.status === 200 &&
+    res.data.streamer.nickname === 'Orbit Buddy' &&
+    res.data.streamer.displayName === 'Orbit Ollie' &&
+    res.data.undo?.label === 'Changed nickname for Orbit Ollie',
+  JSON.stringify({ streamer: res.data.streamer, undo: res.data.undo, error: res.data.error }),
+);
+res = await demo.call('/watchlist/orbitollie', { method: 'PATCH', body: { favorite: true, nickname: 'Both' } });
+check('a watchlist update cannot mix favorite and nickname', res.status === 400);
+res = await demo.call('/watchlist/orbitollie', { method: 'PATCH', body: { nickname: 'x'.repeat(41) } });
+check('a nickname is limited to 40 characters', res.status === 400);
+res = await demo.call('/watchlist/orbitollie', { method: 'PATCH', body: { favorite: false } });
+check(
+  'favorite undo labels use the nickname when one is set',
+  res.status === 200 &&
+    res.data.streamer.nickname === 'Orbit Buddy' &&
+    res.data.streamer.favorite === false &&
+    res.data.undo?.label === 'Removed Orbit Buddy from favorites',
+  JSON.stringify({ streamer: res.data.streamer, undo: res.data.undo }),
+);
+res = await demo.call('/watchlist/orbitollie', { method: 'PATCH', body: { favorite: true } });
+check(
+  'favorite can be added back with the nickname kept',
+  res.status === 200 &&
+    res.data.streamer.favorite === true &&
+    res.data.streamer.nickname === 'Orbit Buddy' &&
+    res.data.undo?.label === 'Added Orbit Buddy to favorites',
+  JSON.stringify({ streamer: res.data.streamer, undo: res.data.undo }),
+);
 
 res = await demo.call('/watchlist', { method: 'POST', body: { channel: 'https://twitch.tv/NewFriend' } });
 check('add accepts a full Twitch link', res.status === 201 && res.data.streamer.login === 'newfriend' && res.data.streamer.displayName === 'NewFriend');
@@ -160,14 +194,20 @@ check(
     res.data.app === 'hanging-out' &&
     res.data.version === 1 &&
     res.data.streamers.length === 14 &&
-    res.data.streamers.every((streamer) => typeof streamer.login === 'string' && typeof streamer.favorite === 'boolean'),
+    res.data.streamers.some((streamer) => streamer.login === 'orbitollie' && streamer.nickname === 'Orbit Buddy') &&
+    res.data.streamers.every(
+      (streamer) =>
+        typeof streamer.login === 'string' &&
+        typeof streamer.favorite === 'boolean' &&
+        (streamer.nickname === null || typeof streamer.nickname === 'string'),
+    ),
   JSON.stringify({ status: res.status, count: res.data.streamers?.length }),
 );
 res = await demo.call('/update');
 check(
   'update check uses the default feed and reports the current version',
   res.status === 200 &&
-    res.data.currentVersion === '1.0.0' &&
+    res.data.currentVersion === appVersion &&
     res.data.configured === true &&
     typeof res.data.latestVersion === 'string' &&
     typeof res.data.updateAvailable === 'boolean' &&
@@ -206,7 +246,7 @@ res = await other.call('/watchlist/restore', {
       { login: 'lunarae', favorite: true },
       { login: 'pixelpilot', favorite: true },
       { login: 'lunarae', favorite: false },
-      { login: 'fresh_friend', displayName: 'Fresh Friend', favorite: false },
+      { login: 'fresh_friend', displayName: 'Fresh Friend', favorite: false, nickname: 'Fresh Pal' },
     ],
   },
 });
@@ -222,6 +262,7 @@ check(
     res.data.streamers.find((streamer) => streamer.login === 'lunarae')?.favorite === true &&
     res.data.streamers.find((streamer) => streamer.login === 'pixelpilot')?.favorite === true &&
     res.data.streamers.find((streamer) => streamer.login === 'fresh_friend')?.displayName === 'Fresh Friend' &&
+    res.data.streamers.find((streamer) => streamer.login === 'fresh_friend')?.nickname === 'Fresh Pal' &&
     res.data.undo?.label === 'Restored 3 channels',
   JSON.stringify({ added: res.data.added, updated: res.data.updated, undo: res.data.undo, error: res.data.error }),
 );
@@ -247,7 +288,13 @@ check(
 check('watch response includes its undo label', res.data.undo?.label === 'Watched Luna Rae', JSON.stringify(res.data.undo));
 
 res = await demo.call('/watchlist');
-check('the demo account list is unchanged by the new account', res.data.streamers.length === 14 && res.data.hangout.login === 'pixelpilot', `${res.data.streamers.length} streamers, hangout ${res.data.hangout?.login}`);
+check(
+  'the demo account list and nickname are unchanged by the new account',
+  res.data.streamers.length === 14 &&
+    res.data.hangout.login === 'pixelpilot' &&
+    res.data.streamers.find((streamer) => streamer.login === 'orbitollie')?.nickname === 'Orbit Buddy',
+  `${res.data.streamers.length} streamers, hangout ${res.data.hangout?.login}`,
+);
 res = await other.call('/watchlist');
 check('the new account list is unchanged by the demo account', res.data.streamers.length === 1 && res.data.hangout.login === 'lunarae');
 

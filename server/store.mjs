@@ -3,6 +3,7 @@ import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import { makeAvatar } from '../shared/avatars.mjs';
 import { appendHistory } from '../shared/recap.mjs';
+import { DEFAULT_THEME } from '../shared/themes.mjs';
 
 export function emptyDb() {
   return {
@@ -325,6 +326,7 @@ export function createDemoDb(now = Date.now()) {
     alertMode: 'favorites',
     soundEnabled: true,
     notifyEnabled: true,
+    theme: DEFAULT_THEME,
     watchlist: watchlistFrom(DEMO_MIA, now),
     hangout: null,
     history: historyFrom(DEMO_MIA, DEMO_MIA_HANGOUTS, now),
@@ -342,6 +344,7 @@ export function createDemoDb(now = Date.now()) {
     alertMode: 'all',
     soundEnabled: true,
     notifyEnabled: false,
+    theme: DEFAULT_THEME,
     watchlist: watchlistFrom(DEMO_ALEX, now),
     hangout: { login: 'lunarae', startedAt: new Date(now - 35 * 60 * 1000).toISOString() },
     history: historyFrom(DEMO_ALEX, DEMO_ALEX_HANGOUTS, now),

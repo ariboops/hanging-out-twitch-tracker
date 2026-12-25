@@ -314,6 +314,20 @@ check(
     updateResult.currentVersion === '1.0.0',
   JSON.stringify(updateResult),
 );
+updateResult = await checkForUpdate({
+  currentVersion: '1.0.0',
+  feedUrl: 'https://updates.example.test/latest.json',
+  fetchImpl: async () =>
+    new Response(JSON.stringify({ version: '1.0.1', url: 'https://hangingout.app/download', notes: 'Profile pictures and fixes' }), { status: 200 }),
+});
+check(
+  'a 1.0.0 install sees 1.0.1 as an available update',
+  updateResult.configured === true &&
+    updateResult.updateAvailable === true &&
+    updateResult.currentVersion === '1.0.0' &&
+    updateResult.latestVersion === '1.0.1',
+  JSON.stringify(updateResult),
+);
 updateResult = await checkForUpdate({ currentVersion: '1.4.0', feedUrl: 'https://updates.example.test/latest.json', fetchImpl: feedOk });
 check('the same version reports no update', updateResult.configured === true && updateResult.updateAvailable === false && updateResult.latestVersion === '1.4.0', JSON.stringify(updateResult));
 updateResult = await checkForUpdate({ currentVersion: '2.0.0', feedUrl: 'https://updates.example.test/latest.json', fetchImpl: feedOk });

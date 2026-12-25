@@ -2,7 +2,15 @@ import { useEffect, useState } from 'react';
 import { Clock3, Flame, Heart, History, ListVideo, Sparkles, Star, Tv } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import { applyAvatarFallback } from '../lib/avatars';
-import { formatAverageStream, formatDuration, formatExact, formatRelative, parseTime } from '../lib/format';
+import {
+  formatAverageStream,
+  formatDuration,
+  formatExact,
+  formatRelative,
+  parseTime,
+  predictStreamEnd,
+  streamerName,
+} from '../lib/format';
 import { normalizeRecommendationSettings } from '../../shared/recommend-settings.mjs';
 import { HISTORY_RETENTION_DAYS } from '../../shared/recap.mjs';
 import { recommendStreamers } from '../lib/recommend';
@@ -72,9 +80,11 @@ export function RecommendCard({ streamers, hangout, now, recommendations, onWatc
       {picks.length > 0 ? (
         <ul className="rail-list">
           {picks.map(({ streamer, liveMs }) => {
+            const name = streamerName(streamer);
             const average = formatAverageStream(streamer.avgSeconds, streamer.avgSamples);
             const liveLabel = formatDuration(liveMs);
             const averageLabel = average.label ?? '—';
+            const endPrediction = predictStreamEnd(streamer, now);
             const visitLabel = streamer.lastVisitedAt
               ? `Last visited ${formatRelative(streamer.lastVisitedAt, now).toLowerCase()}`
               : 'Not visited yet';
@@ -84,18 +94,25 @@ export function RecommendCard({ streamers, hangout, now, recommendations, onWatc
                   type="button"
                   className="rail-rec-main"
                   onClick={() => void onWatch(streamer.login)}
-                  aria-label={`Watch ${streamer.displayName}: live ${liveLabel}, avg ${averageLabel}, ${visitLabel.toLowerCase()}`}
+                  aria-label={`Watch ${name}: live ${liveLabel}, avg ${averageLabel}, ${
+                    endPrediction ? `${endPrediction.label.toLowerCase()}, ` : ''
+                  }${visitLabel.toLowerCase()}`}
                   title="Watch, mark visited, and copy your hangout statement"
                 >
                   <RailAvatar streamer={streamer} />
                   <span className="rail-row-text">
-                    <strong>{streamer.displayName}</strong>
+                    <strong>{name}</strong>
                     <small
                       className="rail-rec-stat"
                       title={`Live for ${liveLabel}. ${average.title} (${averageLabel}).`}
                     >
                       Live {liveLabel} · avg {averageLabel}
                     </small>
+                    {endPrediction && (
+                      <small className="rail-end-soon" title={endPrediction.title}>
+                        <Clock3 size={11} aria-hidden="true" /> {endPrediction.label}
+                      </small>
+                    )}
                     <small
                       title={
                         streamer.lastVisitedAt
@@ -111,7 +128,7 @@ export function RecommendCard({ streamers, hangout, now, recommendations, onWatc
                   type="button"
                   className="rail-rec-jump"
                   onClick={() => onJump(streamer.login)}
-                  aria-label={`Show ${streamer.displayName} in the watchlist`}
+                  aria-label={`Show ${name} in the watchlist`}
                   title="Show in watchlist"
                 >
                   <ListVideo size={15} aria-hidden="true" />
@@ -169,8 +186,10 @@ function HangoutLogModal({
     };
   }, [open]);
 
-  const nameFor = (login: string) =>
-    streamers.find((streamer) => streamer.login === login)?.displayName || `@${login}`;
+  const nameFor = (login: string) => {
+    const streamer = streamers.find((candidate) => candidate.login === login);
+    return streamer ? streamerName(streamer) : `@${login}`;
+  };
   const events = data?.events ?? [];
   const retention = data?.retentionDays ?? HISTORY_RETENTION_DAYS;
 
@@ -235,7 +254,7 @@ export function RightRail({
     .filter((entry) => entry.visitedAt !== null)
     .sort(
       (a, b) =>
-        (b.visitedAt ?? 0) - (a.visitedAt ?? 0) || a.streamer.displayName.localeCompare(b.streamer.displayName),
+        (b.visitedAt ?? 0) - (a.visitedAt ?? 0) || streamerName(a.streamer).localeCompare(streamerName(b.streamer)),
     )
     .map((entry) => entry.streamer);
   const recentHangouts = (
@@ -248,8 +267,10 @@ export function RightRail({
   const hasRecommendations = showRecommendations && recommendationSettings.enabled;
   const recapText = `${weeklyRecap.hangouts} ${weeklyRecap.hangouts === 1 ? 'hangout' : 'hangouts'} this week · ${weeklyRecap.friendsVisited} ${weeklyRecap.friendsVisited === 1 ? 'friend' : 'friends'} visited.`;
   const [logOpen, setLogOpen] = useState(false);
-  const nameFor = (login: string) =>
-    streamers.find((streamer) => streamer.login === login)?.displayName || `@${login}`;
+  const nameFor = (login: string) => {
+    const streamer = streamers.find((candidate) => candidate.login === login);
+    return streamer ? streamerName(streamer) : `@${login}`;
+  };
   const topFriend = weeklyRecap.topFriend ? nameFor(weeklyRecap.topFriend) : null;
   const newFriend = weeklyRecap.newFriend ? nameFor(weeklyRecap.newFriend) : null;
   const streakDays = weeklyRecap.streakDays ?? 0;
@@ -296,7 +317,7 @@ export function RightRail({
                 <li key={streamer.login} className={`rail-row ${active ? 'is-current' : ''}`}>
                   <RailAvatar streamer={streamer} />
                   <span className="rail-row-text">
-                    <strong>{streamer.displayName}</strong>
+                    <strong>{streamerName(streamer)}</strong>
                     <small>@{streamer.login}</small>
                   </span>
                   <span className={`rail-row-meta ${active ? 'is-now' : ''}`}>

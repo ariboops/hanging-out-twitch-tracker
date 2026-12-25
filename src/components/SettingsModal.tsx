@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import {
   Bell,
   BellOff,
@@ -17,17 +17,27 @@ import {
   Sparkles,
   Star,
   Upload,
+  UserRound,
   Volume2,
 } from 'lucide-react';
 import { api, errorMessage } from '../api';
-import { AVATAR_SEED_COUNT, makeAvatar } from '../lib/avatars';
+import { makeAvatar } from '../lib/avatars';
 import { copyToClipboard } from '../lib/clipboard';
 import {
   normalizeRecommendationSettings,
   recommendationRuleError,
   RECOMMENDATION_SETTING_LIMITS,
 } from '../../shared/recommend-settings.mjs';
-import type { AlertMode, DemoResult, RecapRange, ToastItem, ToastTone, UpdateInfo, User, WatchlistPayload } from '../types';
+import {
+  SYSTEM_DARK_THEME,
+  SYSTEM_LIGHT_THEME,
+  SYSTEM_THEME,
+  THEME_OPTIONS,
+  normalizeTheme,
+  type PaletteThemeId,
+} from '../../shared/themes.mjs';
+import type { AlertMode, DemoResult, RecapRange, ThemeId, ToastItem, ToastTone, UpdateInfo, User, WatchlistPayload } from '../types';
+import { AvatarPicker } from './AvatarPicker';
 import { Modal } from './Modal';
 
 interface SettingsModalProps {
@@ -35,6 +45,8 @@ interface SettingsModalProps {
   onClose: () => void;
   user: User;
   mode: 'demo' | 'twitch';
+  systemTheme: PaletteThemeId;
+  onThemePreview: (theme: ThemeId | null) => void;
   onUpdated: (user: User) => void;
   onDemoData: (data: WatchlistPayload, options?: { alerts?: boolean }) => void;
   onUndo?: () => void;
@@ -78,6 +90,8 @@ export function SettingsModal({
   onClose,
   user,
   mode,
+  systemTheme,
+  onThemePreview,
   onUpdated,
   onDemoData,
   onUndo,
@@ -95,6 +109,7 @@ export function SettingsModal({
   const [demoBusy, setDemoBusy] = useState(false);
   const [error, setError] = useState('');
   const [recapRange, setRecapRange] = useState<RecapRange>(user.recapRange ?? 'rolling');
+  const [theme, setTheme] = useState<ThemeId>(() => normalizeTheme(user.theme));
   const [launchAtLogin, setLaunchAtLogin] = useState(Boolean(user.launchAtLogin));
   const [backupBusy, setBackupBusy] = useState(false);
   const [restoreBusy, setRestoreBusy] = useState(false);
@@ -118,6 +133,7 @@ export function SettingsModal({
     setPermission(notificationState());
     setError('');
     setRecapRange(user.recapRange ?? 'rolling');
+    setTheme(normalizeTheme(user.theme));
     setLaunchAtLogin(Boolean(user.launchAtLogin));
     setRecoveryCode(null);
     setCodeCopied(false);
@@ -186,6 +202,7 @@ export function SettingsModal({
             includeNeverVisited: recommendationForm.includeNeverVisited,
           },
           recapRange,
+          theme,
           launchAtLogin,
         },
       });
@@ -335,6 +352,23 @@ export function SettingsModal({
     }
   };
 
+  const systemPaletteLabel = THEME_OPTIONS.find((option) => option.id === systemTheme)?.label ?? '';
+
+  const handleThemeKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIndex = index;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') nextIndex = (index + 1) % THEME_OPTIONS.length;
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      nextIndex = (index - 1 + THEME_OPTIONS.length) % THEME_OPTIONS.length;
+    } else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = THEME_OPTIONS.length - 1;
+    else return;
+    event.preventDefault();
+    const next = THEME_OPTIONS[nextIndex];
+    setTheme(next.id);
+    onThemePreview(next.id);
+    event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[nextIndex]?.focus();
+  };
+
   return (
     <Modal
       open={open}
@@ -354,9 +388,65 @@ export function SettingsModal({
       }
     >
       <form id="settings-form" className="settings-form" onSubmit={handleSave} noValidate>
+        <section className="settings-section settings-appearance">
+          <h3 className="settings-heading">
+            <Palette size={17} /> Appearance
+          </h3>
+          <p className="settings-copy">Pick a color theme. It changes right away, and Save keeps it on your account.</p>
+          <div className="theme-choices" role="radiogroup" aria-label="Color theme">
+            {THEME_OPTIONS.map((option, index) => (
+              <button
+                type="button"
+                key={option.id}
+                role="radio"
+                aria-checked={theme === option.id}
+                aria-label={`${option.label}: ${option.description}`}
+                title={option.description}
+                tabIndex={theme === option.id ? 0 : -1}
+                className={`theme-choice ${theme === option.id ? 'is-selected' : ''}`}
+                onClick={() => {
+                  setTheme(option.id);
+                  onThemePreview(option.id);
+                }}
+                onKeyDown={(event) => handleThemeKeyDown(event, index)}
+                disabled={busy}
+              >
+                <span
+                  className={`theme-swatch ${option.id === SYSTEM_THEME ? 'theme-swatch-system' : ''}`}
+                  data-theme={option.id === SYSTEM_THEME ? undefined : option.id}
+                  aria-hidden="true"
+                >
+                  {(option.id === SYSTEM_THEME ? [SYSTEM_LIGHT_THEME, SYSTEM_DARK_THEME] : [option.id]).map((palette) => (
+                    <span className="theme-swatch-pane" data-theme={palette} key={palette}>
+                      <span className="theme-swatch-rail" />
+                      <span className="theme-swatch-page">
+                        <span className="theme-swatch-card">
+                          <span className="theme-swatch-dot" />
+                          <span className="theme-swatch-line" />
+                        </span>
+                      </span>
+                    </span>
+                  ))}
+                </span>
+                <span className="theme-choice-label">{option.label}</span>
+                {theme === option.id && (
+                  <span className="theme-choice-check" aria-hidden="true">
+                    <Check size={12} />
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+          <p className="settings-footnote" aria-live="polite">
+            {theme === SYSTEM_THEME
+              ? `System follows your device. This device is ${systemTheme === SYSTEM_DARK_THEME ? 'dark' : 'light'}, so System uses ${systemPaletteLabel}.`
+              : 'Your theme is saved to your account and shown on every device.'}
+          </p>
+        </section>
+
         <section className="settings-section">
           <h3 className="settings-heading">
-            <Palette size={17} /> Profile
+            <UserRound size={17} /> Profile
           </h3>
           <div className="profile-editor">
             <div className="profile-preview">
@@ -378,20 +468,12 @@ export function SettingsModal({
               </label>
               <div>
                 <span className="field-label">Profile picture</span>
-                <div className="avatar-picker">
-                  {Array.from({ length: AVATAR_SEED_COUNT }, (_, seed) => (
-                    <button
-                      type="button"
-                      key={seed}
-                      className={`avatar-choice ${avatarSeed === seed ? 'is-selected' : ''}`}
-                      onClick={() => setAvatarSeed(seed)}
-                      aria-label={`Profile picture option ${seed + 1}`}
-                      aria-pressed={avatarSeed === seed}
-                    >
-                      <img src={makeAvatar(displayName.trim() || user.displayName, seed)} alt="" />
-                    </button>
-                  ))}
-                </div>
+                <AvatarPicker
+                  name={displayName.trim() || user.displayName}
+                  value={avatarSeed}
+                  onChange={setAvatarSeed}
+                  disabled={busy}
+                />
               </div>
             </div>
           </div>

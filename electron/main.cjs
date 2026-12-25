@@ -1,4 +1,15 @@
-const { app, BrowserWindow, Tray, Menu, nativeImage, Notification, dialog, shell, ipcMain } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  Tray,
+  Menu,
+  nativeImage,
+  Notification,
+  dialog,
+  shell,
+  ipcMain,
+  nativeTheme,
+} = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const {
@@ -6,7 +17,21 @@ const {
   DESKTOP_HOST,
   DESKTOP_ORIGIN,
   DESKTOP_CALLBACK_URL,
+  parseHttpUrl,
+  resolveDesktopOrigin,
+  isUrlForOrigin,
 } = require('../shared/desktop-config.cjs');
+
+const TWITCH_HOSTS = new Set(['twitch.tv', 'www.twitch.tv']);
+// The app needs notifications and writing the hangout statement to the clipboard.
+// Every other browser permission (camera, microphone, location, and so on) stays denied.
+const ALLOWED_PERMISSIONS = new Set(['notifications', 'clipboard-sanitized-write']);
+
+function twitchLink(value) {
+  const url = parseHttpUrl(value);
+  if (!url || url.protocol !== 'https:' || !TWITCH_HOSTS.has(url.hostname.toLowerCase())) return null;
+  return url.toString();
+}
 
 let mainWindow = null;
 let tray = null;
@@ -31,6 +56,12 @@ function showWindow() {
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
+}
+
+// One push channel keeps the preload snapshot current, including restored tray windows.
+function sendSystemTheme() {
+  if (!mainWindow || mainWindow.isDestroyed?.()) return;
+  mainWindow.webContents?.send?.('desktop:system-theme-changed', Boolean(nativeTheme.shouldUseDarkColors));
 }
 
 function showSystemNotification(title, body) {
@@ -96,6 +127,14 @@ function createTray() {
 }
 
 async function createWindow() {
+  const devUrl = process.env.VITE_DEV_SERVER_URL;
+  const allowedOrigin = resolveDesktopOrigin(devUrl);
+  const isAppUrl = (value) => isUrlForOrigin(value, allowedOrigin);
+
+  // The shared palette module owns the page and native window background colors.
+  const themesModuleUrl = pathToFileURL(path.join(__dirname, '..', 'shared', 'themes.mjs')).href;
+  const { SYSTEM_THEME, resolveTheme, themeBackground } = await import(themesModuleUrl);
+  const initialBackground = themeBackground(resolveTheme(SYSTEM_THEME, Boolean(nativeTheme.shouldUseDarkColors)));
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
@@ -104,19 +143,83 @@ async function createWindow() {
     show: false,
     title: 'Hanging Out · Twitch watchlist',
     icon: path.join(__dirname, 'icon.png'),
-    backgroundColor: '#f7f2ed',
+    backgroundColor: initialBackground,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      webviewTag: false,
+      navigateOnDragDrop: false,
+      devTools: !app.isPackaged,
+      additionalArguments: [`--hanging-out-origin=${allowedOrigin}`],
       // Keep the live-status poll and alert chime running while the window is hidden in the tray.
       backgroundThrottling: false,
     },
   });
 
+  // Live updates cover normal use; show and focus re-sync a window that was hidden.
+  mainWindow.on('show', sendSystemTheme);
+  mainWindow.on('focus', sendSystemTheme);
+
   mainWindow.setMenuBarVisibility(false);
+
+  // Keep the app window on its own local address. Twitch links open in the normal browser.
+  // The one exception is follow import: it signs in on Twitch inside this window and then
+  // returns to the local callback. Only Twitch HTTPS pages are allowed during that flow.
+  let twitchImportActive = false;
+  const isTwitchImportPath = (value, pathname) => {
+    if (!isAppUrl(value)) return false;
+    try {
+      return new URL(value).pathname === pathname;
+    } catch {
+      return false;
+    }
+  };
+  const isTwitchAuthUrl = (value) => {
+    const url = parseHttpUrl(value);
+    if (!url || url.protocol !== 'https:') return false;
+    const host = url.hostname.toLowerCase();
+    return host === 'twitch.tv' || host.endsWith('.twitch.tv');
+  };
+  const blockForeignNavigation = (event, url) => {
+    if (isAppUrl(url)) {
+      if (isTwitchImportPath(url, '/api/twitch/import/start')) twitchImportActive = true;
+      else if (isTwitchImportPath(url, '/api/twitch/import/callback')) twitchImportActive = false;
+      return;
+    }
+    if (twitchImportActive && isTwitchAuthUrl(url)) return;
+    event.preventDefault();
+    twitchImportActive = false;
+    const twitch = twitchLink(url);
+    if (!twitch) return;
+    try {
+      shell.openExternal(twitch);
+    } catch {
+      // The link can still be copied by hand.
+    }
+  };
+  mainWindow.webContents.on('will-navigate', blockForeignNavigation);
+  mainWindow.webContents.on('will-redirect', blockForeignNavigation);
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (isAppUrl(mainWindow?.webContents?.getURL?.() || '')) twitchImportActive = false;
+  });
+
+  // Allow only the permissions this app uses, and only for its own local origin.
+  const appSession = mainWindow.webContents.session;
+  if (appSession?.setPermissionRequestHandler) {
+    appSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+      const requestUrl = details?.requestingUrl || webContents?.getURL?.() || '';
+      callback(ALLOWED_PERMISSIONS.has(permission) && isAppUrl(requestUrl));
+    });
+  }
+  if (appSession?.setPermissionCheckHandler) {
+    appSession.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+      const originUrl = requestingOrigin || webContents?.getURL?.() || '';
+      return ALLOWED_PERMISSIONS.has(permission) && isAppUrl(originUrl);
+    });
+  }
 
   mainWindow.once('ready-to-show', () => {
     // When started at login, stay in the tray. If there is no tray, still show the window.
@@ -145,8 +248,13 @@ async function createWindow() {
 
   // Twitch links in "Open Twitch" open in the normal browser, not inside the app frame.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https:\/\/(www\.)?twitch\.tv\//i.test(url)) {
-      shell.openExternal(url);
+    const twitch = twitchLink(url);
+    if (twitch) {
+      try {
+        shell.openExternal(twitch);
+      } catch {
+        // The link can still be copied by hand.
+      }
     }
     return { action: 'deny' };
   });
@@ -162,7 +270,6 @@ async function createWindow() {
     }
   });
 
-  const devUrl = process.env.VITE_DEV_SERVER_URL;
   if (devUrl) {
     await mainWindow.loadURL(devUrl);
     return;
@@ -195,6 +302,9 @@ if (gotSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
+    // Keep Chromium linked to the OS setting; the page decides whether to follow it or use a fixed palette.
+    nativeTheme.themeSource = 'system';
+    nativeTheme.on('updated', sendSystemTheme);
     // Desktop alerts come from the main process so they still arrive, and clicks restore a tray-hidden window.
     ipcMain.on('desktop:notify', (_event, payload) => {
       if (!payload || typeof payload.title !== 'string' || typeof payload.body !== 'string') return;
@@ -220,6 +330,20 @@ if (gotSingleInstanceLock) {
         shell.openExternal(url);
       } catch {
         // The link can still be copied by hand.
+      }
+    });
+    // Preload reads one synchronous snapshot at page load, then follows pushed updates.
+    ipcMain.on('desktop:get-system-theme', (event) => {
+      event.returnValue = Boolean(nativeTheme.shouldUseDarkColors);
+    });
+    ipcMain.on('desktop:set-window-background', (event, color) => {
+      if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) return;
+      if (!mainWindow || event?.sender !== mainWindow.webContents) return;
+      if (typeof mainWindow.setBackgroundColor !== 'function') return;
+      try {
+        mainWindow.setBackgroundColor(color);
+      } catch {
+        // The page still draws its own theme if the native background cannot change.
       }
     });
     createTray();

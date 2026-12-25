@@ -2,6 +2,8 @@
 
 import { normalizeRecapRange } from './recap.mjs';
 import { normalizeRecommendationSettings } from './recommend-settings.mjs';
+import { normalizeNickname } from './nickname.mjs';
+import { normalizeTheme } from './themes.mjs';
 
 export function serializeStreamer(channel, item) {
   const startMinute =
@@ -11,6 +13,7 @@ export function serializeStreamer(channel, item) {
   return {
     login: channel.login,
     displayName: channel.displayName,
+    nickname: normalizeNickname(item.nickname) || null,
     avatarUrl: channel.avatarUrl,
     isLive: Boolean(channel.isLive),
     liveStartedAt: channel.isLive ? channel.liveStartedAt : null,
@@ -49,6 +52,7 @@ export function publicUser(user) {
     notifyEnabled: Boolean(user.notifyEnabled),
     recommendations: normalizeRecommendationSettings(user.recommendations),
     recapRange: normalizeRecapRange(user.recapRange),
+    theme: normalizeTheme(user.theme),
     launchAtLogin: Boolean(user.launchAtLogin),
     hasRecoveryCode: Boolean(user.recoveryCodeHash),
     createdAt: user.createdAt,

@@ -1,6 +1,8 @@
 import type { RecommendationSettings } from '../shared/recommend-settings.mjs';
+import type { ThemeId } from '../shared/themes.mjs';
 
 export type { RecommendationSettings } from '../shared/recommend-settings.mjs';
+export type { ThemeId } from '../shared/themes.mjs';
 
 export type AlertMode = 'off' | 'favorites' | 'all';
 export type AppMode = 'demo' | 'twitch';
@@ -17,6 +19,7 @@ export interface User {
   notifyEnabled: boolean;
   recommendations: RecommendationSettings;
   recapRange: RecapRange;
+  theme: ThemeId;
   launchAtLogin: boolean;
   hasRecoveryCode: boolean;
   createdAt: string;
@@ -25,6 +28,7 @@ export interface User {
 export interface Streamer {
   login: string;
   displayName: string;
+  nickname: string | null;
   avatarUrl: string;
   isLive: boolean;
   liveStartedAt: string | null;
@@ -155,7 +159,7 @@ export interface ToastItem {
   action?: { label: string; onClick: () => void };
 }
 
-export type ColumnKey = 'streamer' | 'status' | 'live' | 'average' | 'visited' | 'actions';
+export type ColumnKey = 'streamer' | 'live' | 'average' | 'visited' | 'actions';
 
 declare global {
   interface Window {
@@ -164,6 +168,9 @@ declare global {
       notify?: (payload: { title: string; body: string }) => void;
       setLaunchAtLogin?: (enabled: boolean) => void;
       openExternal?: (url: string) => void;
+      getSystemTheme?: () => boolean | null;
+      onSystemThemeChange?: (callback: (isDark: boolean) => void) => () => void;
+      setWindowBackground?: (color: string) => void;
     };
   }
 }

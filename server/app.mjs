@@ -8,6 +8,7 @@ import bcrypt from 'bcryptjs';
 import { Store, createDemoDb, emptyDb } from './store.mjs';
 import { makeAvatar, AVATAR_SEED_COUNT } from '../shared/avatars.mjs';
 import { publicUser, serializeStreamer, serializeStreamers } from '../shared/payload.mjs';
+import { NICKNAME_MAX, normalizeNickname, streamerLabel } from '../shared/nickname.mjs';
 import {
   HISTORY_LIMIT,
   HISTORY_RETENTION_DAYS,
@@ -23,6 +24,7 @@ import {
   DEFAULT_RECOMMENDATION_SETTINGS,
   validateRecommendationSettingsPatch,
 } from '../shared/recommend-settings.mjs';
+import { DEFAULT_THEME, THEME_IDS } from '../shared/themes.mjs';
 import * as twitch from './twitch.mjs';
 import desktopConfig from '../shared/desktop-config.cjs';
 
@@ -163,6 +165,11 @@ function clampSeed(value, fallback = 0) {
 function asTrimmed(value, max) {
   if (typeof value !== 'string') return '';
   return value.trim().slice(0, max + 1);
+}
+
+/** Name shown in undo labels and demo messages for a watchlist item. */
+function watchItemLabel(item, channel) {
+  return streamerLabel({ displayName: channel?.displayName || item?.login || '', nickname: item?.nickname });
 }
 
 function newChannel(login, { displayName, avatarSeed = 0 } = {}) {
@@ -619,6 +626,7 @@ function buildApi(app, store, runtime) {
         notifyEnabled: true,
         recommendations: { ...DEFAULT_RECOMMENDATION_SETTINGS },
         recapRange: 'rolling',
+        theme: DEFAULT_THEME,
         launchAtLogin: false,
         recoveryCodeHash: null,
         watchlist: [],
@@ -778,6 +786,12 @@ function buildApi(app, store, runtime) {
         if (!RECAP_RANGES.includes(body.recapRange)) throw httpError(400, 'Recap range must be rolling or calendar.');
         updates.recapRange = body.recapRange;
       }
+      if ('theme' in body) {
+        if (!THEME_IDS.includes(body.theme)) {
+          throw httpError(400, `Theme must be ${THEME_IDS.slice(0, -1).join(', ')}, or ${THEME_IDS.at(-1)}.`);
+        }
+        updates.theme = body.theme;
+      }
       if ('launchAtLogin' in body) {
         if (typeof body.launchAtLogin !== 'boolean') throw httpError(400, 'launchAtLogin must be true or false.');
         updates.launchAtLogin = body.launchAtLogin;
@@ -919,7 +933,7 @@ function buildApi(app, store, runtime) {
         addedAt: new Date().toISOString(),
         lastVisitedAt: null,
       };
-      rememberUndo(user, `Added ${channel.displayName}`);
+      rememberUndo(user, `Added ${watchItemLabel(item, channel)}`);
       user.watchlist.push(item);
       store.save();
       refreshLiveSubscriptions();
@@ -1028,6 +1042,7 @@ function buildApi(app, store, runtime) {
     const streamers = serializeStreamers(db().channels, user.watchlist).map((streamer) => ({
       login: streamer.login,
       displayName: streamer.displayName,
+      nickname: streamer.nickname,
       favorite: streamer.favorite,
       addedAt: streamer.addedAt,
       lastVisitedAt: streamer.lastVisitedAt,
@@ -1054,11 +1069,14 @@ function buildApi(app, store, runtime) {
         const login = parseChannelInput(typeof item === 'string' ? item : item?.login);
         if (!login || seen.has(login)) continue;
         seen.add(login);
+        const rawNickname = item && typeof item === 'object' ? item.nickname : undefined;
         entries.push({
-        login,
-        favorite: Boolean(item && typeof item === 'object' && item.favorite),
-        displayName: asTrimmed(typeof item === 'object' && item ? item.displayName : '', DISPLAY_NAME_MAX).slice(0, DISPLAY_NAME_MAX),
-      });
+          login,
+          favorite: Boolean(item && typeof item === 'object' && item.favorite),
+          displayName: asTrimmed(typeof item === 'object' && item ? item.displayName : '', DISPLAY_NAME_MAX).slice(0, DISPLAY_NAME_MAX),
+          hasNickname: typeof rawNickname === 'string' || rawNickname === null,
+          nickname: typeof rawNickname === 'string' ? normalizeNickname(rawNickname).slice(0, NICKNAME_MAX) : '',
+        });
       }
       if (entries.length === 0) throw httpError(400, 'No channel names found in that backup file.');
 
@@ -1085,9 +1103,17 @@ function buildApi(app, store, runtime) {
       for (const entry of entries) {
         const existing = findItem(user, entry.login);
         if (existing) {
-          if (existing.favorite !== entry.favorite) {
+          const favoriteChanged = existing.favorite !== entry.favorite;
+          const currentNickname = typeof existing.nickname === 'string' ? existing.nickname : '';
+          const nicknameChanged = entry.hasNickname && entry.nickname !== currentNickname;
+          if (favoriteChanged || nicknameChanged) {
+            // Snapshot before changing anything, so one Undo restores the old list.
             restoreUndo.markAdded();
-            existing.favorite = entry.favorite;
+            if (favoriteChanged) existing.favorite = entry.favorite;
+            if (nicknameChanged) {
+              if (entry.nickname) existing.nickname = entry.nickname;
+              else delete existing.nickname;
+            }
             updated.push(entry.login);
           } else {
             skipped += 1;
@@ -1117,7 +1143,9 @@ function buildApi(app, store, runtime) {
             });
           }
         }
-        user.watchlist.push({ login: entry.login, favorite: entry.favorite, addedAt: nowIso, lastVisitedAt: null });
+        const newItem = { login: entry.login, favorite: entry.favorite, addedAt: nowIso, lastVisitedAt: null };
+        if (entry.nickname) newItem.nickname = entry.nickname;
+        user.watchlist.push(newItem);
         added.push(entry.login);
       }
       restoreUndo.finish(added.length + updated.length);
@@ -1139,7 +1167,7 @@ function buildApi(app, store, runtime) {
       if (!item || !channel) throw httpError(404, 'That streamer is not on your watchlist.');
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
-      rememberUndo(user, `Watched ${channel.displayName}`);
+      rememberUndo(user, `Watched ${watchItemLabel(item, channel)}`);
       item.lastVisitedAt = nowIso;
       if (!user.hangout || user.hangout.login !== login) {
         user.hangout = { login, startedAt: nowIso };
@@ -1165,7 +1193,7 @@ function buildApi(app, store, runtime) {
       const channel = db().channels[login];
       if (!item || !channel) throw httpError(404, 'That streamer is not on your watchlist.');
       const nowMs = Date.now();
-      rememberUndo(user, `Marked ${channel.displayName} visited`);
+      rememberUndo(user, `Marked ${watchItemLabel(item, channel)} visited`);
       item.lastVisitedAt = new Date(nowMs).toISOString();
       noteHistory(user, 'visit', login, nowMs);
       store.save();
@@ -1182,15 +1210,37 @@ function buildApi(app, store, runtime) {
       const item = findItem(user, login);
       const channel = db().channels[login];
       if (!item || !channel) throw httpError(404, 'That streamer is not on your watchlist.');
-      if (typeof req.body?.favorite !== 'boolean') throw httpError(400, 'favorite must be true or false.');
-      rememberUndo(
-        user,
-        req.body.favorite
-          ? `Added ${channel.displayName} to favorites`
-          : `Removed ${channel.displayName} from favorites`,
-      );
-      item.favorite = req.body.favorite;
-      store.save();
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const hasFavorite = Object.prototype.hasOwnProperty.call(body, 'favorite');
+      const hasNickname = Object.prototype.hasOwnProperty.call(body, 'nickname');
+      if (hasFavorite === hasNickname) throw httpError(400, 'Send either favorite or nickname.');
+
+      if (hasFavorite) {
+        if (typeof body.favorite !== 'boolean') throw httpError(400, 'favorite must be true or false.');
+        rememberUndo(
+          user,
+          body.favorite
+            ? `Added ${watchItemLabel(item, channel)} to favorites`
+            : `Removed ${watchItemLabel(item, channel)} from favorites`,
+        );
+        item.favorite = body.favorite;
+        store.save();
+        res.json({ streamer: serializeStreamer(channel, item), undo: currentUndo(user.id) });
+        return;
+      }
+
+      if (typeof body.nickname !== 'string') throw httpError(400, 'nickname must be a string.');
+      const nickname = normalizeNickname(body.nickname);
+      if (nickname.length > NICKNAME_MAX) {
+        throw httpError(400, `Nicknames need ${NICKNAME_MAX} characters or fewer.`);
+      }
+      const previousNickname = typeof item.nickname === 'string' ? item.nickname : '';
+      if (nickname !== previousNickname) {
+        rememberUndo(user, `Changed nickname for ${watchItemLabel(item, channel)}`);
+        if (nickname) item.nickname = nickname;
+        else delete item.nickname;
+        store.save();
+      }
       res.json({ streamer: serializeStreamer(channel, item), undo: currentUndo(user.id) });
     } catch (error) {
       next(error);
@@ -1203,8 +1253,9 @@ function buildApi(app, store, runtime) {
       const user = req.user;
       const index = user.watchlist.findIndex((item) => item.login === login);
       if (index < 0) throw httpError(404, 'That streamer is not on your watchlist.');
+      const item = user.watchlist[index];
       const channel = db().channels[login];
-      rememberUndo(user, `Removed ${channel?.displayName || login}`);
+      rememberUndo(user, `Removed ${watchItemLabel(item, channel)}`);
       user.watchlist.splice(index, 1);
       if (user.hangout?.login === login) user.hangout = null;
       store.save();
@@ -1301,8 +1352,11 @@ function buildApi(app, store, runtime) {
       }
       store.save();
       runtime.broadcastLiveChanged?.();
+      const toggledItem = toggled ? user.watchlist.find((item) => item.login === toggled.login) : null;
       res.json({
-        toggled: toggled ? { login: toggled.login, displayName: toggled.displayName, wentLive: true } : null,
+        toggled: toggled
+          ? { login: toggled.login, displayName: watchItemLabel(toggledItem, toggled), wentLive: true }
+          : null,
         ...payloadWithUndo(user),
       });
     } catch (error) {

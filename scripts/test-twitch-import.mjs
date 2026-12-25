@@ -28,6 +28,7 @@ process.env.UPDATE_FEED_URL = 'https://updates.example.test/latest.json';
 
 const { startServer } = await import('../server/app.mjs');
 const { makeAvatar } = await import('../shared/avatars.mjs');
+const appVersion = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 const originalFetch = globalThis.fetch.bind(globalThis);
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ho-desktop-import-test-'));
@@ -208,11 +209,11 @@ function mockTwitch(input, init = {}) {
     updateFeedCalls.push(url.toString());
     return jsonResponse(url.hostname === 'api.github.com'
       ? {
-          tag_name: 'v1.0.0',
-          html_url: 'https://github.com/ariboops/hanging-out-twitch-tracker/releases/tag/v1.0.0',
+          tag_name: `v${appVersion}`,
+          html_url: `https://github.com/ariboops/hanging-out-twitch-tracker/releases/tag/v${appVersion}`,
           body: '',
         }
-      : { version: '1.0.0', url: 'https://hangingout.app/releases', notes: 'Already current' });
+      : { version: appVersion, url: 'https://hangingout.app/releases', notes: 'Already current' });
   }
 
   return originalFetch(input, init);
@@ -314,8 +315,11 @@ try {
   }
   const registration = await readJson(response);
   check(
-    'account registration works in desktop mode with the shared avatar',
-    response.status === 201 && registration.user.avatarSeed === 3 && registration.user.avatarUrl === makeAvatar('Desk Tester', 3),
+    'account registration works in desktop mode with the shared avatar and default theme',
+    response.status === 201 &&
+      registration.user.avatarSeed === 3 &&
+      registration.user.avatarUrl === makeAvatar('Desk Tester', 3) &&
+      registration.user.theme === 'lavender',
     `status ${response.status}`,
   );
   const registrationSessionCookie =
@@ -339,15 +343,17 @@ try {
   );
   const storedAccount = handle.store.data.users.find((candidate) => candidate.username === 'desk_tester');
   delete storedAccount.recommendations;
+  delete storedAccount.theme;
   const legacyPayload = await readJson(await appRequest('/api/watchlist'));
   check(
-    'accounts saved without recommendation settings get the defaults',
+    'accounts saved without recommendation settings or a theme get the defaults',
     legacyPayload.user.recommendations?.enabled === true &&
       legacyPayload.user.recommendations?.minDays === 7 &&
       legacyPayload.user.recommendations?.minPercent === 80 &&
       legacyPayload.user.recommendations?.maxPercent === 120 &&
-      legacyPayload.user.recommendations?.includeNeverVisited === true,
-    JSON.stringify(legacyPayload.user.recommendations),
+      legacyPayload.user.recommendations?.includeNeverVisited === true &&
+      legacyPayload.user.theme === 'lavender',
+    JSON.stringify({ recommendations: legacyPayload.user.recommendations, theme: legacyPayload.user.theme }),
   );
 
   response = await appRequest('/api/me', {
@@ -433,6 +439,46 @@ try {
       displayName: watchlistAfterInvalid.user?.displayName,
       alertMode: watchlistAfterInvalid.user?.alertMode,
     }),
+  );
+
+  response = await appRequest('/api/me', { method: 'PATCH', body: { theme: 'ocean' } });
+  const savedTheme = await readJson(response);
+  check(
+    'theme saves with the account',
+    response.status === 200 && savedTheme.user?.theme === 'ocean',
+    JSON.stringify({ status: response.status, theme: savedTheme.user?.theme }),
+  );
+  response = await appRequest('/api/me', { method: 'PATCH', body: { theme: 'neon' } });
+  const invalidTheme = await readJson(response);
+  check(
+    'an unknown theme is rejected',
+    response.status === 400 && /Theme/.test(invalidTheme.error || ''),
+    JSON.stringify(invalidTheme),
+  );
+  response = await appRequest('/api/me', {
+    method: 'PATCH',
+    body: { theme: 'midnight', displayName: 'Theme Should Not Save', recommendations: { minDays: 0 } },
+  });
+  const mixedThemePatch = await readJson(response);
+  const watchlistAfterThemeInvalid = await readJson(await appRequest('/api/watchlist'));
+  check(
+    'a rejected PATCH keeps the saved theme and rejects mixed field updates',
+    response.status === 400 &&
+      watchlistAfterThemeInvalid.user.theme === 'ocean' &&
+      watchlistAfterThemeInvalid.user.displayName === 'Desk Tester',
+    JSON.stringify({ status: response.status, error: mixedThemePatch.error, theme: watchlistAfterThemeInvalid.user?.theme, displayName: watchlistAfterThemeInvalid.user?.displayName }),
+  );
+  response = await appRequest('/api/me', { method: 'PATCH', body: { theme: 42 } });
+  check('a theme must be a known theme name', response.status === 400);
+  response = await appRequest('/api/me', { method: 'PATCH', body: { theme: 'system' } });
+  const systemTheme = await readJson(response);
+  const watchlistAfterSystemTheme = await readJson(await appRequest('/api/watchlist'));
+  check(
+    'the System theme choice saves with the account and appears in the payload',
+    response.status === 200 &&
+      systemTheme.user?.theme === 'system' &&
+      watchlistAfterSystemTheme.user?.theme === 'system',
+    JSON.stringify({ status: response.status, responseTheme: systemTheme.user?.theme, payloadTheme: watchlistAfterSystemTheme.user?.theme }),
   );
 
   response = await appRequest(`/api/twitch/import/start?origin=${encodeURIComponent('https://attacker.example')}`);
@@ -565,6 +611,71 @@ try {
     ),
   );
 
+  // ---------- Nicknames ----------
+  response = await appRequest('/api/watchlist/cozy_one', {
+    method: 'PATCH',
+    body: { nickname: '  Cozy   Buddy  ' },
+  });
+  const nicknamed = await readJson(response);
+  check(
+    'a nickname saves cleaned up without changing the Twitch name',
+    response.status === 200 &&
+      nicknamed.streamer?.nickname === 'Cozy Buddy' &&
+      nicknamed.streamer?.displayName === 'Cozy One' &&
+      nicknamed.undo?.label === 'Changed nickname for Cozy One',
+    JSON.stringify({ status: response.status, streamer: nicknamed.streamer, undo: nicknamed.undo, error: nicknamed.error }),
+  );
+  const afterNickname = await readJson(await appRequest('/api/watchlist'));
+  check(
+    'the watchlist payload includes the saved nickname',
+    afterNickname.streamers?.find((streamer) => streamer.login === 'cozy_one')?.nickname === 'Cozy Buddy' &&
+      afterNickname.streamers?.every((streamer) => streamer.nickname === null || typeof streamer.nickname === 'string'),
+    JSON.stringify(afterNickname.streamers?.map((streamer) => [streamer.login, streamer.nickname])),
+  );
+  response = await appRequest('/api/watchlist/cozy_one', { method: 'PATCH', body: {} });
+  check('a watchlist update needs favorite or nickname', response.status === 400);
+  response = await appRequest('/api/watchlist/cozy_one', {
+    method: 'PATCH',
+    body: { favorite: true, nickname: 'Both' },
+  });
+  check('a watchlist update cannot mix favorite and nickname', response.status === 400);
+  response = await appRequest('/api/watchlist/cozy_one', { method: 'PATCH', body: { nickname: 42 } });
+  check('a nickname must be text', response.status === 400);
+  response = await appRequest('/api/watchlist/cozy_one', {
+    method: 'PATCH',
+    body: { nickname: 'x'.repeat(41) },
+  });
+  check('a nickname is limited to 40 characters', response.status === 400);
+  response = await appRequest('/api/undo', { method: 'POST' });
+  const afterNicknameUndo = await readJson(response);
+  check(
+    'undo removes a new nickname',
+    response.status === 200 &&
+      afterNicknameUndo.undoneLabel === 'Changed nickname for Cozy One' &&
+      afterNicknameUndo.streamers?.find((streamer) => streamer.login === 'cozy_one')?.nickname === null,
+    JSON.stringify({ label: afterNicknameUndo.undoneLabel, undo: afterNicknameUndo.undo, error: afterNicknameUndo.error }),
+  );
+  response = await appRequest('/api/watchlist/cozy_one', { method: 'PATCH', body: { nickname: 'Cozy Buddy' } });
+  await readJson(response);
+  response = await appRequest('/api/watchlist/cozy_one', { method: 'PATCH', body: { nickname: '   ' } });
+  const clearedNickname = await readJson(response);
+  check(
+    'an empty nickname clears the nickname and keeps the Twitch name',
+    response.status === 200 &&
+      clearedNickname.streamer?.nickname === null &&
+      clearedNickname.streamer?.displayName === 'Cozy One' &&
+      clearedNickname.undo?.label === 'Changed nickname for Cozy Buddy',
+    JSON.stringify(clearedNickname.streamer),
+  );
+  response = await appRequest('/api/undo', { method: 'POST' });
+  const afterClearUndo = await readJson(response);
+  check(
+    'undo brings back a cleared nickname',
+    response.status === 200 &&
+      afterClearUndo.streamers?.find((streamer) => streamer.login === 'cozy_one')?.nickname === 'Cozy Buddy',
+    JSON.stringify(afterClearUndo.streamers?.find((streamer) => streamer.login === 'cozy_one')),
+  );
+
   // A stream that restarts with a new Twitch start time must reset its live timer.
   const restartedAt = new Date(Date.now() - 25 * 60 * 1000).toISOString();
   liveStream.started_at = restartedAt;
@@ -590,6 +701,11 @@ try {
     'watching starts a hangout and adds the friend to the weekly recap',
     response.status === 200 && firstWatch.weeklyRecap?.hangouts === 1 && firstWatch.weeklyRecap?.friendsVisited === 1,
     JSON.stringify({ recap: firstWatch.weeklyRecap, hangout: firstWatch.hangout }),
+  );
+  check(
+    'watch undo labels use the nickname when one is set',
+    firstWatch.undo?.label === 'Watched Cozy Buddy',
+    JSON.stringify(firstWatch.undo),
   );
   response = await appRequest('/api/watchlist/cozy_one/watch', { method: 'POST' });
   const repeatWatch = await readJson(response);
@@ -763,6 +879,11 @@ try {
   const persisted = await readJson(await appRequest('/api/watchlist'));
   check('imported channels survive a desktop restart', persisted.streamers.length === 3 && persisted.hangout === null);
   check(
+    'the saved System theme survives a desktop restart',
+    persisted.user?.theme === 'system',
+    JSON.stringify({ theme: persisted.user?.theme }),
+  );
+  check(
     'weekly recap history survives a desktop restart',
     persisted.weeklyRecap?.hangouts === 1 && persisted.weeklyRecap?.friendsVisited === 2,
     JSON.stringify(persisted.weeklyRecap),
@@ -911,17 +1032,21 @@ try {
       exported.account === 'desk_tester' &&
       exported.streamers?.length === 3 &&
       exported.streamers.some((streamer) => streamer.login === 'cozy_one' && streamer.favorite === false) &&
+      exported.streamers.some((streamer) => streamer.login === 'cozy_one' && streamer.nickname === 'Cozy Buddy') &&
       exported.streamers.every(
-        (streamer) => typeof streamer.login === 'string' && typeof streamer.favorite === 'boolean',
+        (streamer) =>
+          typeof streamer.login === 'string' &&
+          typeof streamer.favorite === 'boolean' &&
+          (streamer.nickname === null || typeof streamer.nickname === 'string'),
       ),
     JSON.stringify({ status: response.status, body: exported }).slice(0, 300),
   );
   const restoreBody = {
     streamers: [
       ...exported.streamers.map((streamer) =>
-        streamer.login === 'cozy_one' ? { ...streamer, favorite: true } : streamer,
+        streamer.login === 'cozy_one' ? { ...streamer, favorite: true, nickname: 'Cozy Pal' } : streamer,
       ),
-      { login: 'no_pic_add', favorite: true },
+      { login: 'no_pic_add', favorite: true, nickname: 'New Pal' },
       { login: 'never_exists_xyz', favorite: false },
     ],
   };
@@ -937,7 +1062,9 @@ try {
       restored.skipped === 3 &&
       restored.streamers?.length === 4 &&
       restored.streamers.find((streamer) => streamer.login === 'cozy_one')?.favorite === true &&
+      restored.streamers.find((streamer) => streamer.login === 'cozy_one')?.nickname === 'Cozy Pal' &&
       restored.streamers.find((streamer) => streamer.login === 'no_pic_add')?.favorite === true &&
+      restored.streamers.find((streamer) => streamer.login === 'no_pic_add')?.nickname === 'New Pal' &&
       restored.undo?.label === 'Restored 2 channels',
     JSON.stringify({
       status: response.status,
@@ -957,8 +1084,70 @@ try {
     response.status === 200 &&
       afterRestoreUndo.streamers?.length === 3 &&
       afterRestoreUndo.streamers.find((streamer) => streamer.login === 'cozy_one')?.favorite === false &&
+      afterRestoreUndo.streamers.find((streamer) => streamer.login === 'cozy_one')?.nickname === 'Cozy Buddy' &&
       afterRestoreUndo.undo === null,
-    JSON.stringify({ label: afterRestoreUndo.undoneLabel, logins: afterRestoreUndo.streamers?.map((entry) => entry.login) }),
+    JSON.stringify({
+      label: afterRestoreUndo.undoneLabel,
+      logins: afterRestoreUndo.streamers?.map((entry) => entry.login),
+      cozy: afterRestoreUndo.streamers?.find((entry) => entry.login === 'cozy_one'),
+      undo: afterRestoreUndo.undo,
+    }),
+  );
+
+  // Restore nickname edge cases: nickname-only change, explicit clear, and older backups without the field.
+  response = await appRequest('/api/watchlist/restore', {
+    method: 'POST',
+    body: {
+      streamers: exported.streamers.map((streamer) =>
+        streamer.login === 'cozy_one' ? { ...streamer, nickname: 'Cozy Star' } : streamer,
+      ),
+    },
+  });
+  const nicknameOnlyRestore = await readJson(response);
+  check(
+    'restore updates a nickname when the favorite is unchanged',
+    response.status === 200 &&
+      nicknameOnlyRestore.updated?.length === 1 &&
+      nicknameOnlyRestore.updated[0] === 'cozy_one' &&
+      nicknameOnlyRestore.streamers?.find((streamer) => streamer.login === 'cozy_one')?.nickname === 'Cozy Star' &&
+      nicknameOnlyRestore.streamers?.find((streamer) => streamer.login === 'cozy_one')?.favorite === false,
+    JSON.stringify({ updated: nicknameOnlyRestore.updated, skipped: nicknameOnlyRestore.skipped, error: nicknameOnlyRestore.error }),
+  );
+  response = await appRequest('/api/watchlist/restore', {
+    method: 'POST',
+    body: {
+      streamers: exported.streamers.map((streamer) =>
+        streamer.login === 'cozy_one' ? { ...streamer, nickname: null } : streamer,
+      ),
+    },
+  });
+  const clearedByRestore = await readJson(response);
+  check(
+    'restore with an empty nickname clears the saved nickname',
+    response.status === 200 &&
+      clearedByRestore.updated?.includes('cozy_one') &&
+      clearedByRestore.streamers?.find((streamer) => streamer.login === 'cozy_one')?.nickname === null,
+    JSON.stringify({ updated: clearedByRestore.updated, error: clearedByRestore.error }),
+  );
+  response = await appRequest('/api/watchlist/cozy_one', { method: 'PATCH', body: { nickname: 'Cozy Buddy' } });
+  await readJson(response);
+  response = await appRequest('/api/watchlist/restore', {
+    method: 'POST',
+    body: {
+      streamers: exported.streamers.map((streamer) =>
+        streamer.login === 'cozy_one' ? { login: 'cozy_one', favorite: false } : streamer,
+      ),
+    },
+  });
+  const oldBackupRestore = await readJson(response);
+  check(
+    'an old backup without a nickname keeps the current nickname',
+    response.status === 200 &&
+      oldBackupRestore.updated?.length === 0 &&
+      oldBackupRestore.skipped === 3 &&
+      oldBackupRestore.streamers?.find((streamer) => streamer.login === 'cozy_one')?.nickname === 'Cozy Buddy' &&
+      oldBackupRestore.streamers?.find((streamer) => streamer.login === 'cozy_one')?.favorite === false,
+    JSON.stringify({ updated: oldBackupRestore.updated, skipped: oldBackupRestore.skipped, error: oldBackupRestore.error }),
   );
 
   response = await appRequest('/api/update');
@@ -967,8 +1156,8 @@ try {
     'update check uses the UPDATE_FEED_URL override',
     response.status === 200 &&
       updateInfo.configured === true &&
-      updateInfo.currentVersion === '1.0.0' &&
-      updateInfo.latestVersion === '1.0.0' &&
+      updateInfo.currentVersion === appVersion &&
+      updateInfo.latestVersion === appVersion &&
       updateInfo.updateAvailable === false &&
       updateFeedCalls.length === 1 &&
       updateFeedCalls[0] === 'https://updates.example.test/latest.json',
@@ -990,8 +1179,8 @@ try {
       'update check falls back to the GitHub releases feed without an override',
       response.status === 200 &&
         defaultUpdateInfo.configured === true &&
-        defaultUpdateInfo.currentVersion === '1.0.0' &&
-        defaultUpdateInfo.latestVersion === '1.0.0' &&
+        defaultUpdateInfo.currentVersion === appVersion &&
+        defaultUpdateInfo.latestVersion === appVersion &&
         defaultUpdateInfo.updateAvailable === false &&
         defaultCalls.length === 1 &&
         defaultCalls[0] === 'https://api.github.com/repos/ariboops/hanging-out-twitch-tracker/releases/latest',

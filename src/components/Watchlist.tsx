@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type FormEvent,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
@@ -11,6 +12,7 @@ import {
   ArrowUp,
   Check,
   Eye,
+  Pencil,
   RefreshCw,
   Search,
   Sparkles,
@@ -19,6 +21,7 @@ import {
   Tv,
   X,
 } from 'lucide-react';
+import { NICKNAME_MAX, normalizeNickname } from '../../shared/nickname.mjs';
 import { applyAvatarFallback } from '../lib/avatars';
 import {
   firstName,
@@ -30,6 +33,8 @@ import {
   formatUsualStart,
   greetingFor,
   parseTime,
+  predictStreamEnd,
+  streamerName,
 } from '../lib/format';
 import type {
   AppMode,
@@ -55,6 +60,7 @@ interface WatchlistProps {
   onWatch: (login: string) => Promise<void>;
   onVisit: (login: string) => Promise<void>;
   onToggleFavorite: (login: string, favorite: boolean) => Promise<void>;
+  onSetNickname: (login: string, nickname: string) => Promise<boolean>;
   onRemove: (login: string) => Promise<void>;
   onOpenImport: () => void;
   pushToast: (message: string, tone?: ToastTone) => void;
@@ -72,24 +78,34 @@ interface ColumnDef {
 }
 
 const COLUMN_DEFS: ColumnDef[] = [
-  { key: 'streamer', label: 'Streamer', min: 210, max: 520 },
-  { key: 'status', label: 'Status', min: 118, max: 300 },
-  { key: 'live', label: 'Live for', min: 104, max: 240, tip: 'How long they have been live right now' },
-  { key: 'average', label: 'Avg stream', min: 112, max: 260, tip: 'Average length of their streams' },
-  { key: 'visited', label: 'Last visited', min: 126, max: 280, tip: 'The last time you visited this streamer' },
-  { key: 'actions', label: 'Actions', min: 200, max: 360 },
+  {
+    key: 'streamer',
+    label: 'Streamer & status',
+    min: 250,
+    max: 640,
+    tip: 'Name, live status and details. Click a name to set a nickname.',
+  },
+  { key: 'live', label: 'Live for', min: 88, max: 240, tip: 'How long they have been live right now' },
+  {
+    key: 'average',
+    label: 'Avg stream',
+    min: 120,
+    max: 260,
+    tip: 'Average length of their streams and a likely end time when a live stream nears it',
+  },
+  { key: 'visited', label: 'Last visited', min: 110, max: 280, tip: 'The last time you visited this streamer' },
+  { key: 'actions', label: 'Actions', min: 236, max: 360 },
 ];
 
 const DEFAULT_WIDTHS: Record<ColumnKey, number> = {
-  streamer: 300,
-  status: 156,
-  live: 124,
-  average: 140,
-  visited: 154,
-  actions: 222,
+  streamer: 316,
+  live: 90,
+  average: 122,
+  visited: 110,
+  actions: 236,
 };
 
-const STORAGE_KEY = 'hanging-out:column-widths:v2';
+const STORAGE_KEY = 'hanging-out:column-widths:v3';
 const VIEW_STORAGE_KEY = 'hanging-out:watchlist-view:v1';
 
 const FILTER_TABS: FilterTab[] = ['all', 'live', 'favorites'];
@@ -147,7 +163,7 @@ function loadView(): WatchlistView {
 }
 
 function compareStreamers(a: Streamer, b: Streamer, sort: SortKey): number {
-  const byName = () => a.displayName.localeCompare(b.displayName, undefined, { sensitivity: 'base' });
+  const byName = () => streamerName(a).localeCompare(streamerName(b), undefined, { sensitivity: 'base' });
   switch (sort) {
     case 'live-first': {
       if (a.isLive !== b.isLive) return a.isLive ? -1 : 1;
@@ -197,6 +213,7 @@ export function Watchlist({
   onWatch,
   onVisit,
   onToggleFavorite,
+  onSetNickname,
   onRemove,
   onOpenImport,
   pushToast,
@@ -305,7 +322,7 @@ export function Watchlist({
       // A search always looks through the whole list, including offline friends,
       // so nobody is hidden by the live/favorites tabs while you search.
       list = streamers.filter((streamer) =>
-        [streamer.displayName, streamer.login, streamer.gameName ?? '', streamer.liveTitle ?? '']
+        [streamerName(streamer), streamer.displayName, streamer.login, streamer.gameName ?? '', streamer.liveTitle ?? '']
           .join(' ')
           .toLowerCase()
           .includes(query),
@@ -594,6 +611,7 @@ export function Watchlist({
                 onWatch={onWatch}
                 onVisit={onVisit}
                 onToggleFavorite={onToggleFavorite}
+                onSetNickname={onSetNickname}
                 onRemove={onRemove}
               />
             ))}
@@ -637,6 +655,7 @@ interface StreamerRowProps {
   onWatch: (login: string) => Promise<void>;
   onVisit: (login: string) => Promise<void>;
   onToggleFavorite: (login: string, favorite: boolean) => Promise<void>;
+  onSetNickname: (login: string, nickname: string) => Promise<boolean>;
   onRemove: (login: string) => Promise<void>;
 }
 
@@ -649,17 +668,71 @@ function StreamerRow({
   onWatch,
   onVisit,
   onToggleFavorite,
+  onSetNickname,
   onRemove,
 }: StreamerRowProps) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const wasEditingRef = useRef(false);
+  const label = streamerName(streamer);
   const liveStarted = parseTime(streamer.liveStartedAt);
   const liveFor = streamer.isLive && liveStarted !== null ? formatDuration(Math.max(0, now - liveStarted)) : '—';
   const average = formatAverageStream(streamer.avgSeconds, streamer.avgSamples);
   const usualStart = formatUsualStart(streamer.avgStartMinute, streamer.avgStartSamples);
+  const endPrediction = predictStreamEnd(streamer, now);
+  const averageTitle = [average.title, usualStart.label ? usualStart.title : null, endPrediction?.title]
+    .filter((part): part is string => Boolean(part))
+    .map((part) => (part.endsWith('.') ? part : `${part}.`))
+    .join(' ');
   const statusDetail = streamer.isLive
-    ? [streamer.viewerCount > 0 ? `${formatCount(streamer.viewerCount)} watching` : null, streamer.gameName || 'Streaming now']
-        .filter(Boolean)
-        .join(' · ')
+    ? streamer.viewerCount > 0
+      ? `${formatCount(streamer.viewerCount)} watching`
+      : ''
     : 'Not streaming';
+  const streamingCategory = streamer.isLive ? streamer.gameName || 'Streaming now' : null;
+  const statusSummary = streamer.isLive ? [statusDetail, streamingCategory].filter(Boolean).join(' · ') : '';
+  const statusTitle = streamer.isLive
+    ? `${statusSummary}${streamer.liveTitle ? ` — ${streamer.liveTitle}` : ''}`
+    : undefined;
+
+  useEffect(() => {
+    if (editing) {
+      wasEditingRef.current = true;
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    } else if (wasEditingRef.current) {
+      wasEditingRef.current = false;
+      triggerRef.current?.focus();
+    }
+  }, [editing]);
+
+  const startEditing = () => {
+    setDraft(streamer.nickname ?? '');
+    setEditing(true);
+  };
+
+  const cancelEditing = () => {
+    if (saving) return;
+    setDraft('');
+    setEditing(false);
+  };
+
+  const saveNickname = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (saving) return;
+    const next = normalizeNickname(draft);
+    if (next === (streamer.nickname ?? '')) {
+      setEditing(false);
+      return;
+    }
+    setSaving(true);
+    const saved = await onSetNickname(streamer.login, next);
+    setSaving(false);
+    if (saved) setEditing(false);
+  };
 
   return (
     <div
@@ -682,30 +755,102 @@ function StreamerRow({
           />
         </div>
         <div className="streamer-text">
-          <span className="streamer-name" title={streamer.displayName}>
-            {streamer.displayName}
-            {streamer.favorite && <Star size={12} className="favorite-mark" fill="currentColor" aria-label="Favorite" />}
-          </span>
+          <div className="streamer-title">
+            {editing ? (
+              <form
+                className="nickname-form"
+                onSubmit={(event) => void saveNickname(event)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    cancelEditing();
+                  }
+                }}
+              >
+                <input
+                  ref={inputRef}
+                  className="nickname-input"
+                  type="text"
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                  maxLength={NICKNAME_MAX}
+                  placeholder={streamer.displayName}
+                  aria-label={`Nickname for ${streamer.displayName}`}
+                  title="Leave empty to use the Twitch name."
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={saving}
+                />
+                <button
+                  type="submit"
+                  className="nickname-action is-save"
+                  aria-label="Save nickname"
+                  title="Save nickname"
+                  disabled={saving}
+                >
+                  <Check size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="nickname-action"
+                  aria-label="Cancel nickname edit"
+                  title="Cancel"
+                  disabled={saving}
+                  onClick={cancelEditing}
+                >
+                  <X size={14} />
+                </button>
+              </form>
+            ) : (
+              <button
+                ref={triggerRef}
+                type="button"
+                className="nickname-trigger"
+                onClick={startEditing}
+                aria-label={
+                  streamer.nickname
+                    ? `Edit nickname ${streamer.nickname} for ${streamer.displayName}`
+                    : `Add a nickname for ${streamer.displayName}`
+                }
+                title={
+                  streamer.nickname
+                    ? `${streamer.nickname} (Twitch: ${streamer.displayName}). Click to edit nickname.`
+                    : `${streamer.displayName}. Click to add a nickname.`
+                }
+              >
+                <span className="streamer-name">{label}</span>
+                <Pencil className="nickname-pencil" size={12} aria-hidden="true" />
+              </button>
+            )}
+            {streamer.favorite && (
+              <Star size={12} className="favorite-mark" fill="currentColor" aria-label="Favorite" />
+            )}
+          </div>
           <span className="streamer-login" title={`@${streamer.login}`}>
             @{streamer.login}
           </span>
+          <div className="streamer-status" title={statusTitle}>
+            {streamer.isLive ? (
+              <span
+                className="live-dot status-live-dot"
+                role="img"
+                aria-label="Live"
+                title="Live now"
+              />
+            ) : (
+              <span className="status-pill is-offline">Offline</span>
+            )}
+            {statusDetail && <span className="status-detail">{statusDetail}</span>}
+          </div>
+          {streamingCategory && (
+            <span
+              className="streamer-category"
+              title={streamer.liveTitle ? `${streamingCategory} — ${streamer.liveTitle}` : streamingCategory}
+            >
+              {streamingCategory}
+            </span>
+          )}
         </div>
-      </div>
-
-      <div className="cell status-cell" role="cell">
-        {streamer.isLive ? (
-          <span className="status-pill is-live">
-            <span className="live-dot" /> Live
-          </span>
-        ) : (
-          <span className="status-pill is-offline">Offline</span>
-        )}
-        <span
-          className="status-detail"
-          title={streamer.isLive ? `${statusDetail}${streamer.liveTitle ? ` — ${streamer.liveTitle}` : ''}` : undefined}
-        >
-          {statusDetail}
-        </span>
       </div>
 
       <div
@@ -716,13 +861,14 @@ function StreamerRow({
         {liveFor}
       </div>
 
-      <div
-        className="cell mono-cell avg-cell"
-        role="cell"
-        title={usualStart.label ? `${average.title}. ${usualStart.title}` : average.title}
-      >
+      <div className="cell mono-cell avg-cell" role="cell" title={averageTitle}>
         <span className="avg-value">{average.label ?? <span className="cell-muted">No data yet</span>}</span>
         {usualStart.label && <span className="cell-hint">{usualStart.label}</span>}
+        {endPrediction && (
+          <span className="cell-hint end-soon-hint" title={endPrediction.title}>
+            {endPrediction.shortLabel}
+          </span>
+        )}
       </div>
 
       <div className="cell visited-cell" role="cell" title={formatExact(streamer.lastVisitedAt)}>
@@ -755,7 +901,7 @@ function StreamerRow({
           type="button"
           className={`icon-btn row-action ${streamer.favorite ? 'is-favorite' : ''}`}
           onClick={() => void onToggleFavorite(streamer.login, !streamer.favorite)}
-          aria-label={streamer.favorite ? `Remove ${streamer.displayName} from favorites` : `Add ${streamer.displayName} to favorites`}
+          aria-label={streamer.favorite ? `Remove ${label} from favorites` : `Add ${label} to favorites`}
           aria-pressed={streamer.favorite}
           title={streamer.favorite ? 'Remove from favorites' : 'Add to favorites'}
         >
@@ -765,7 +911,7 @@ function StreamerRow({
           type="button"
           className="icon-btn row-action"
           onClick={() => void onVisit(streamer.login)}
-          aria-label={`Mark ${streamer.displayName} as visited`}
+          aria-label={`Mark ${label} as visited`}
           title="Mark visited (without changing your hangout)"
         >
           <Check size={18} />
@@ -774,7 +920,7 @@ function StreamerRow({
           type="button"
           className="icon-btn row-action row-action-danger"
           onClick={() => void onRemove(streamer.login)}
-          aria-label={`Remove ${streamer.displayName} from your watchlist`}
+          aria-label={`Remove ${label} from your watchlist`}
           title="Remove from watchlist"
         >
           <Trash2 size={17} />

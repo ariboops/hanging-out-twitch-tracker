@@ -1,3 +1,4 @@
+import { streamerLabel } from '../../shared/nickname.mjs';
 import type { AlertMode } from '../types';
 
 export function parseTime(value: string | null | undefined): number | null {
@@ -73,6 +74,11 @@ export function firstName(displayName: string): string {
   return displayName.trim().split(/\s+/)[0] || displayName;
 }
 
+/** Name to show for a saved streamer: the user's nickname if set, otherwise the Twitch name. */
+export function streamerName(streamer: { displayName: string; nickname?: string | null }): string {
+  return streamerLabel(streamer);
+}
+
 export function greetingFor(date: Date): string {
   const hour = date.getHours();
   if (hour < 5) return 'Up late';
@@ -120,4 +126,62 @@ export function formatUsualStart(
       ? `Usually goes live around this time, from ${samples} recent ${samples === 1 ? 'stream' : 'streams'}. Shown in your local time.`
       : 'Usual start time in your local time';
   return { label: `Usually ${time}`, title };
+}
+
+const END_SOON_WINDOW_MS = 30 * 60 * 1000;
+const END_ANY_MINUTE_WINDOW_MS = 3 * 60 * 1000;
+const END_OVERDUE_GRACE_RATIO = 1.2;
+
+export interface StreamEndPrediction {
+  kind: 'soon' | 'any-minute';
+  minutes: number | null;
+  label: string;
+  shortLabel: string;
+  valueLabel: string;
+  title: string;
+}
+
+/**
+ * Predict a likely stream end from the saved average length. A stream counts as
+ * likely to end soon in the last 30 minutes before its average end, in the final
+ * 3 minutes, and up to 20% past the average. Offline streams and streams with no
+ * usable history return null.
+ */
+export function predictStreamEnd(
+  streamer: { isLive: boolean; liveStartedAt?: string | null; avgSeconds?: number | null },
+  now: number,
+): StreamEndPrediction | null {
+  if (!streamer.isLive) return null;
+  const avgSeconds = streamer.avgSeconds;
+  if (!avgSeconds || !Number.isFinite(avgSeconds) || avgSeconds <= 0) return null;
+  const started = parseTime(streamer.liveStartedAt);
+  if (started === null) return null;
+  const liveMs = now - started;
+  if (!Number.isFinite(liveMs) || liveMs <= 0) return null;
+
+  const avgMs = avgSeconds * 1000;
+  const remainingMs = avgMs - liveMs;
+  if (remainingMs > END_SOON_WINDOW_MS || liveMs > avgMs * END_OVERDUE_GRACE_RATIO) return null;
+
+  const averageLabel = formatDuration(avgMs);
+  if (remainingMs <= END_ANY_MINUTE_WINDOW_MS) {
+    return {
+      kind: 'any-minute',
+      minutes: null,
+      label: 'Likely ending any minute',
+      shortLabel: 'Likely ends soon',
+      valueLabel: 'Any minute',
+      title: `Likely to end any minute now. Their streams usually last about ${averageLabel}.`,
+    };
+  }
+
+  const minutes = Math.max(5, Math.round(remainingMs / (5 * 60 * 1000)) * 5);
+  return {
+    kind: 'soon',
+    minutes,
+    label: `Likely ends in ~${minutes}m`,
+    shortLabel: `Likely ends ~${minutes}m`,
+    valueLabel: `In ~${minutes} min`,
+    title: `Likely to end in about ${minutes} minutes, based on their ${averageLabel} average stream length.`,
+  };
 }

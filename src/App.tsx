@@ -1,9 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { AlertCircle, Check, Heart, Info, LoaderCircle, Radio, X } from 'lucide-react';
-import { NARROW_RAIL_QUERY } from '../shared/layout.mjs';
+import {
+  LEFT_COLUMN_WIDTH,
+  NARROW_RAIL_QUERY,
+  RIGHT_COLUMN_WIDTH,
+  SIDE_COLUMN_STORAGE_KEY,
+  computeSideLayout,
+  normalizeSidePrefs,
+} from '../shared/layout.mjs';
+import type { SideColumnPrefs } from '../shared/layout.mjs';
+import { THEME_CACHE_KEY, SYSTEM_THEME, normalizeTheme, resolveTheme } from '../shared/themes.mjs';
+import type { ThemeId } from '../shared/themes.mjs';
 import { normalizeRecommendationSettings } from '../shared/recommend-settings.mjs';
 import { ApiError, api, errorMessage } from './api';
 import { copyToClipboard } from './lib/clipboard';
+import { streamerName } from './lib/format';
+import { applyTheme, readCachedTheme, usePrefersDarkScheme } from './lib/theme';
 import { useMediaQuery } from './lib/useMediaQuery';
 import { AuthScreen } from './components/AuthScreen';
 import { ImportModal } from './components/ImportModal';
@@ -33,10 +46,23 @@ import type {
 
 const POLL_INTERVAL_MS = 30_000;
 const EMPTY_RECAP: WeeklyRecap = { hangouts: 0, friendsVisited: 0 };
+const SIDE_COLUMN_SPECS = { left: LEFT_COLUMN_WIDTH, right: RIGHT_COLUMN_WIDTH } as const;
+type SideColumnKey = keyof typeof SIDE_COLUMN_SPECS;
+
+function loadSidePrefs(): SideColumnPrefs {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(SIDE_COLUMN_STORAGE_KEY);
+    return raw ? normalizeSidePrefs(JSON.parse(raw)) : {};
+  } catch {
+    // A broken preference should never block the layout.
+    return {};
+  }
+}
 
 function showDesktopNotification(streamer: Streamer) {
   if (typeof window === 'undefined') return;
-  const title = `${streamer.displayName} is live on Twitch`;
+  const title = `${streamerName(streamer)} is live on Twitch`;
   const body = streamer.liveTitle
     ? `${streamer.liveTitle}${streamer.gameName ? ` · ${streamer.gameName}` : ''}`
     : streamer.gameName || 'Come hang out!';
@@ -82,6 +108,14 @@ export default function App() {
   const [undoing, setUndoing] = useState(false);
   const [jumpRequest, setJumpRequest] = useState<JumpRequest | null>(null);
   const [weeklyRecap, setWeeklyRecap] = useState<WeeklyRecap>(EMPTY_RECAP);
+  const [sidePrefs, setSidePrefs] = useState<SideColumnPrefs>(loadSidePrefs);
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window === 'undefined' ? 1440 : window.innerWidth,
+  );
+  const [cachedTheme, setCachedTheme] = useState<ThemeId>(readCachedTheme);
+  const [themePreview, setThemePreview] = useState<ThemeId | null>(null);
+  const viewportWidthRef = useRef(viewportWidth);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
 
   // Runs before the card moves to its new place, while the focused control is still in the old one.
   const pendingRecommendFocusRef = useRef<string | null>(null);
@@ -91,6 +125,133 @@ export default function App() {
     pendingRecommendFocusRef.current = control?.getAttribute('aria-label') ?? null;
   }, []);
   const narrowRail = useMediaQuery(NARROW_RAIL_QUERY, rememberRecommendFocus);
+  const prefersDark = usePrefersDarkScheme();
+
+  useEffect(() => {
+    const updateViewportWidth = () => {
+      viewportWidthRef.current = window.innerWidth;
+      setViewportWidth(window.innerWidth);
+    };
+    window.addEventListener('resize', updateViewportWidth);
+    return () => window.removeEventListener('resize', updateViewportWidth);
+  }, []);
+
+  // The media query updates at the same moment as the viewport; keep the layout width in step even if resize is missed.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    viewportWidthRef.current = window.innerWidth;
+    setViewportWidth(window.innerWidth);
+  }, [narrowRail]);
+
+  // Ending a drag on unmount keeps window listeners and the resizing cursor from leaking.
+  useEffect(() => () => dragCleanupRef.current?.(), []);
+
+  useEffect(() => {
+    try {
+      if (sidePrefs.left === undefined && sidePrefs.right === undefined) {
+        window.localStorage.removeItem(SIDE_COLUMN_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(SIDE_COLUMN_STORAGE_KEY, JSON.stringify(sidePrefs));
+      }
+    } catch {
+      // Storage can be full or blocked. Resizing still works for this session.
+    }
+  }, [sidePrefs]);
+
+  const savedTheme = user ? normalizeTheme(user.theme) : cachedTheme;
+  const activeTheme = resolveTheme((settingsOpen ? themePreview : null) ?? savedTheme, prefersDark);
+
+  useEffect(() => {
+    applyTheme(activeTheme);
+  }, [activeTheme]);
+
+  // Preview applies at once, but only a saved account theme reaches the boot cache.
+  useEffect(() => {
+    setCachedTheme((previous) => (previous === savedTheme ? previous : savedTheme));
+    try {
+      window.localStorage.setItem(THEME_CACHE_KEY, savedTheme);
+    } catch {
+      // Storage can be blocked. The theme still applies for this session.
+    }
+  }, [savedTheme]);
+
+  const openSettings = useCallback(() => {
+    setThemePreview(null);
+    setSettingsOpen(true);
+  }, []);
+
+  const closeSettings = useCallback(() => {
+    setThemePreview(null);
+    setSettingsOpen(false);
+  }, []);
+
+  const sideLayout = computeSideLayout(viewportWidth, sidePrefs);
+
+  const resizeSideColumn = useCallback((side: SideColumnKey, nextWidth: number) => {
+    setSidePrefs((previous) => {
+      const current = computeSideLayout(viewportWidthRef.current, previous);
+      const other: SideColumnKey = side === 'left' ? 'right' : 'left';
+      const currentWidth = current[side];
+      const spec = SIDE_COLUMN_SPECS[side];
+      const limit = side === 'left' ? current.maxLeft : current.maxRight;
+      const next = Math.min(limit, Math.max(spec.min, Math.round(nextWidth)));
+      if (next === currentWidth) return previous;
+      const updated: SideColumnPrefs = { ...previous, [side]: next };
+      // If the other column was held back by this window size, keep its visible width fixed while this one moves.
+      if (previous[other] !== undefined && previous[other] !== current[other]) updated[other] = current[other];
+      return updated;
+    });
+  }, []);
+
+  const resetSideColumn = useCallback((side: SideColumnKey) => {
+    setSidePrefs((previous) => {
+      if (previous[side] === undefined) return previous;
+      const updated = { ...previous };
+      delete updated[side];
+      return updated;
+    });
+  }, []);
+
+  const startSideResize = (event: ReactPointerEvent<HTMLDivElement>, side: SideColumnKey) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    dragCleanupRef.current?.();
+    const handle = event.currentTarget;
+    const startX = event.clientX;
+    const startWidth = sideLayout[side];
+    handle.classList.add('is-dragging');
+    document.body.classList.add('is-resizing-side');
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const delta = moveEvent.clientX - startX;
+      resizeSideColumn(side, side === 'left' ? startWidth + delta : startWidth - delta);
+    };
+    const stop = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+      handle.classList.remove('is-dragging');
+      document.body.classList.remove('is-resizing-side');
+      dragCleanupRef.current = null;
+    };
+    dragCleanupRef.current = stop;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  };
+
+  const handleSideResizeKey = (event: ReactKeyboardEvent<HTMLDivElement>, side: SideColumnKey) => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      const step = event.key === 'ArrowLeft' ? -12 : 12;
+      const direction = side === 'right' ? -1 : 1;
+      resizeSideColumn(side, sideLayout[side] + step * direction);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      resetSideColumn(side);
+    }
+  };
 
   const toastIdRef = useRef(0);
   const hangoutRef = useRef<Hangout | null>(null);
@@ -203,6 +364,7 @@ export default function App() {
     setWeeklyRecap(EMPTY_RECAP);
     setImportOpen(false);
     setSettingsOpen(false);
+    setThemePreview(null);
     setUndo(null);
     setUndoing(false);
     setJumpRequest(null);
@@ -245,13 +407,13 @@ export default function App() {
           if (newlyLive.length === 1) {
             const streamer = newlyLive[0];
             pushToast(
-              `${streamer.displayName} is live now${streamer.gameName ? ` · ${streamer.gameName}` : ''}`,
+              `${streamerName(streamer)} is live now${streamer.gameName ? ` · ${streamer.gameName}` : ''}`,
               'live',
             );
           } else {
             const names = newlyLive
               .slice(0, 3)
-              .map((streamer) => streamer.displayName)
+              .map((streamer) => streamerName(streamer))
               .join(', ');
             pushToast(
               `${newlyLive.length} friends are live now: ${names}${newlyLive.length > 3 ? '…' : ''}`,
@@ -329,6 +491,7 @@ export default function App() {
     setWeeklyRecap(EMPTY_RECAP);
     setImportOpen(false);
     setSettingsOpen(false);
+    setThemePreview(null);
     setUndo(null);
     setUndoing(false);
     setJumpRequest(null);
@@ -434,7 +597,7 @@ export default function App() {
         setWeeklyRecap(response.weeklyRecap);
 
         const copied = await copyToClipboard(response.statement);
-        const name = response.streamer.displayName;
+        const name = streamerName(response.streamer);
         const undoButton = response.undo ? undoAction() : undefined;
         if (copied) {
           pushToast(
@@ -479,7 +642,7 @@ export default function App() {
         setUndo(response.undo);
         setWeeklyRecap(response.weeklyRecap);
         pushToast(
-          `Marked ${response.streamer.displayName} as visited.`,
+          `Marked ${streamerName(response.streamer)} as visited.`,
           'success',
           response.undo ? undoAction() : undefined,
         );
@@ -505,8 +668,8 @@ export default function App() {
         setUndo(response.undo);
         pushToast(
           favorite
-            ? `${response.streamer.displayName} is now a favorite.`
-            : `${response.streamer.displayName} was removed from favorites.`,
+            ? `${streamerName(response.streamer)} is now a favorite.`
+            : `${streamerName(response.streamer)} was removed from favorites.`,
           favorite ? 'success' : 'info',
           response.undo ? undoAction() : undefined,
         );
@@ -517,10 +680,39 @@ export default function App() {
     [handleActionError, pushToast, undoAction],
   );
 
+  const handleSetNickname = useCallback(
+    async (login: string, nickname: string) => {
+      lastMutationRef.current = Date.now();
+      try {
+        const response = await api<StreamerResult>(`/watchlist/${encodeURIComponent(login)}`, {
+          method: 'PATCH',
+          body: { nickname },
+        });
+        setStreamers((previous) =>
+          previous.map((streamer) => (streamer.login === login ? response.streamer : streamer)),
+        );
+        lastMutationRef.current = Date.now();
+        setUndo(response.undo);
+        const name = streamerName(response.streamer);
+        pushToast(
+          response.streamer.nickname ? `Nickname saved for ${name}.` : `Nickname cleared. Showing ${name}.`,
+          response.streamer.nickname ? 'success' : 'info',
+          response.undo ? undoAction() : undefined,
+        );
+        return true;
+      } catch (error) {
+        handleActionError(error);
+        return false;
+      }
+    },
+    [handleActionError, pushToast, undoAction],
+  );
+
   const handleRemove = useCallback(
     async (login: string) => {
       lastMutationRef.current = Date.now();
-      const name = streamers.find((streamer) => streamer.login === login)?.displayName || `@${login}`;
+      const saved = streamers.find((streamer) => streamer.login === login);
+      const name = saved ? streamerName(saved) : `@${login}`;
       try {
         const response = await api<WatchlistPayload & { removed: string }>(
           `/watchlist/${encodeURIComponent(login)}`,
@@ -547,7 +739,7 @@ export default function App() {
         applyData(result, { alerts: false });
         lastMutationRef.current = Date.now();
         pushToast(
-          `Added ${result.streamer.displayName} to your watchlist.`,
+          `Added ${streamerName(result.streamer)} to your watchlist.`,
           'success',
           result.undo ? undoAction() : undefined,
         );
@@ -640,12 +832,17 @@ export default function App() {
   const showMobileRecommendations =
     narrowRail && user !== null && normalizeRecommendationSettings(user.recommendations).enabled;
 
+  const sideVars = {
+    '--sidebar-width': `${sideLayout.left}px`,
+    '--rail-width': `${sideLayout.right}px`,
+  } as CSSProperties;
+
   return (
     <>
       {!user ? (
         <AuthScreen meta={meta} onAuthed={hydrateSession} pushToast={pushToast} />
       ) : (
-        <div className="app-shell">
+        <div className="app-shell" style={sideVars}>
           <Sidebar
             user={user}
             hangout={hangout}
@@ -658,9 +855,26 @@ export default function App() {
             onAddStreamer={handleAddStreamer}
             onOpenImport={() => setImportOpen(true)}
             onUndo={handleUndo}
-            onOpenSettings={() => setSettingsOpen(true)}
+            onOpenSettings={openSettings}
             onLogout={handleLogout}
           />
+          {!narrowRail && (
+            <div
+              className="side-resizer side-resizer-left"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize left column"
+              aria-describedby="side-resize-help"
+              aria-valuemin={LEFT_COLUMN_WIDTH.min}
+              aria-valuemax={sideLayout.maxLeft}
+              aria-valuenow={sideLayout.left}
+              tabIndex={0}
+              title="Drag or use the arrow keys to resize. Double-click or press Home to reset."
+              onPointerDown={(event) => startSideResize(event, 'left')}
+              onDoubleClick={() => resetSideColumn('left')}
+              onKeyDown={(event) => handleSideResizeKey(event, 'left')}
+            />
+          )}
           {showMobileRecommendations && (
             <div className="mobile-recommend">
               <RecommendCard
@@ -685,11 +899,29 @@ export default function App() {
             onWatch={handleWatch}
             onVisit={handleVisit}
             onToggleFavorite={handleToggleFavorite}
+            onSetNickname={handleSetNickname}
             onRemove={handleRemove}
             onOpenImport={() => setImportOpen(true)}
             pushToast={pushToast}
             jumpRequest={jumpRequest}
           />
+          {!narrowRail && (
+            <div
+              className="side-resizer side-resizer-right"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize right column"
+              aria-describedby="side-resize-help"
+              aria-valuemin={RIGHT_COLUMN_WIDTH.min}
+              aria-valuemax={sideLayout.maxRight}
+              aria-valuenow={sideLayout.right}
+              tabIndex={0}
+              title="Drag or use the arrow keys to resize. Double-click or press Home to reset."
+              onPointerDown={(event) => startSideResize(event, 'right')}
+              onDoubleClick={() => resetSideColumn('right')}
+              onKeyDown={(event) => handleSideResizeKey(event, 'right')}
+            />
+          )}
           <RightRail
             streamers={streamers}
             hangout={hangout}
@@ -700,6 +932,12 @@ export default function App() {
             onWatch={handleWatch}
             onJump={handleJumpToStreamer}
           />
+          {!narrowRail && (
+            <span id="side-resize-help" className="sr-only">
+              Drag or use the left and right arrow keys to resize each side column. Double-click or press Home to reset
+              it.
+            </span>
+          )}
 
           <ImportModal
             open={importOpen}
@@ -711,9 +949,11 @@ export default function App() {
           />
           <SettingsModal
             open={settingsOpen}
-            onClose={() => setSettingsOpen(false)}
+            onClose={closeSettings}
+            onThemePreview={setThemePreview}
             user={user}
             mode={meta.mode}
+            systemTheme={resolveTheme(SYSTEM_THEME, prefersDark)}
             onUpdated={handleUpdatedUser}
             onDemoData={applyData}
             onUndo={() => void handleUndo()}
@@ -722,7 +962,7 @@ export default function App() {
         </div>
       )}
 
-      <div className="toast-stack" aria-live="polite" aria-atomic="false">
+      <div className="toast-stack" aria-live="polite" aria-atomic="false" style={user ? sideVars : undefined}>
         {toasts.map((toast) => {
           const Icon = toast.tone === 'live' ? Radio : toast.tone === 'success' ? Check : toast.tone === 'error' ? AlertCircle : Info;
           return (

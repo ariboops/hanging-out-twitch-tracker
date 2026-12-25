@@ -1,4 +1,5 @@
 import { normalizeRecommendationSettings } from '../../shared/recommend-settings.mjs';
+import { streamerName } from './format.ts';
 import type { RecommendationSettings, Streamer } from '../types';
 
 export const RECOMMENDATION_LIMIT = 3;
@@ -70,7 +71,7 @@ export function recommendStreamers(
       const aDays = a.daysSinceVisit ?? Number.POSITIVE_INFINITY;
       const bDays = b.daysSinceVisit ?? Number.POSITIVE_INFINITY;
       if (aDays !== bDays) return bDays - aDays;
-      return a.streamer.displayName.localeCompare(b.streamer.displayName);
+      return streamerName(a.streamer).localeCompare(streamerName(b.streamer));
     })
     .slice(0, RECOMMENDATION_LIMIT);
 }

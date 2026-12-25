@@ -56,13 +56,27 @@ jobs:
       - name: Run checks
         run: npm run build && npm run test:import
 
+      - name: Run live Twitch checks
+        if: matrix.name == 'Linux'
+        run: npm run test:live-twitch
+        env:
+          # Optional: add TWITCH_CLIENT_ID and TWITCH_CLIENT_SECRET repository
+          # secrets to run the live checks. The script skips when they are empty.
+          TWITCH_CLIENT_ID: ${{ secrets.TWITCH_CLIENT_ID }}
+          TWITCH_CLIENT_SECRET: ${{ secrets.TWITCH_CLIENT_SECRET }}
+
       - name: Build installer
         run: ${{ matrix.command }}
         env:
-          # Windows signing: add WINDOWS_CSC_LINK (base64 .pfx or path) and
-          # WINDOWS_CSC_KEY_PASSWORD as repository secrets. Empty values build unsigned.
-          CSC_LINK: ${{ matrix.name == 'Windows' && secrets.WINDOWS_CSC_LINK || '' }}
-          CSC_KEY_PASSWORD: ${{ matrix.name == 'Windows' && secrets.WINDOWS_CSC_KEY_PASSWORD || '' }}
+          # Signing secrets are optional; empty secrets build unsigned/ad-hoc.
+          # - Windows: WINDOWS_CSC_LINK + WINDOWS_CSC_KEY_PASSWORD
+          # - macOS: MAC_CSC_LINK + MAC_CSC_KEY_PASSWORD, plus APPLE_ID,
+          #   APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID for notarization.
+          CSC_LINK: ${{ matrix.name == 'Windows' && secrets.WINDOWS_CSC_LINK || '' }}${{ matrix.name == 'macOS' && secrets.MAC_CSC_LINK || '' }}
+          CSC_KEY_PASSWORD: ${{ matrix.name == 'Windows' && secrets.WINDOWS_CSC_KEY_PASSWORD || '' }}${{ matrix.name == 'macOS' && secrets.MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ matrix.name == 'macOS' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ matrix.name == 'macOS' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ matrix.name == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
 
       - name: Upload installer
         uses: actions/upload-artifact@v4

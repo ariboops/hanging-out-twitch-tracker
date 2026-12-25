@@ -8,6 +8,7 @@ import {
   Copy,
   Download,
   ExternalLink,
+  Hourglass,
   LogOut,
   Plus,
   Settings,
@@ -17,7 +18,16 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { applyAvatarFallback } from '../lib/avatars';
-import { alertModeLabel, formatAverageStream, formatClock, formatDuration, formatUsualStart, parseTime } from '../lib/format';
+import {
+  alertModeLabel,
+  formatAverageStream,
+  formatClock,
+  formatDuration,
+  formatUsualStart,
+  parseTime,
+  predictStreamEnd,
+  streamerName,
+} from '../lib/format';
 import type { Streamer, User } from '../types';
 import { Logo } from './Logo';
 
@@ -62,6 +72,7 @@ export function Sidebar({
   const elapsed = startedAt === null ? 0 : Math.max(0, now - startedAt);
   const averageStream = formatAverageStream(streamer?.avgSeconds, streamer?.avgSamples ?? 0);
   const usualStart = formatUsualStart(streamer?.avgStartMinute, streamer?.avgStartSamples ?? 0);
+  const endPrediction = streamer ? predictStreamEnd(streamer, now) : null;
 
   useEffect(() => {
     setCopied(false);
@@ -175,22 +186,22 @@ export function Sidebar({
                   )}
                 </div>
                 <div className="hangout-person-text">
-                  <strong>{streamer?.displayName || hangout.login}</strong>
+                  <strong>{streamer ? streamerName(streamer) : hangout.login}</strong>
                   <span>@{hangout.login}</span>
                 </div>
-                {streamer && (
-                  <span className={`mini-status ${streamer.isLive ? 'is-live' : 'is-offline'}`}>
-                    {streamer.isLive ? (
-                      <>
-                        <span className="live-dot" /> Live
-                      </>
-                    ) : (
-                      <>
-                        <WifiOff size={12} /> Offline
-                      </>
-                    )}
-                  </span>
-                )}
+                {streamer &&
+                  (streamer.isLive ? (
+                    <span
+                      className="live-dot hangout-live-dot"
+                      role="img"
+                      aria-label="Live"
+                      title="Live now"
+                    />
+                  ) : (
+                    <span className="mini-status is-offline">
+                      <WifiOff size={12} /> Offline
+                    </span>
+                  ))}
               </div>
 
               <div className="hangout-timer-block">
@@ -221,6 +232,14 @@ export function Sidebar({
                       <Clock3 size={13} aria-hidden="true" /> Usual start
                     </span>
                     <strong className="hangout-avg-value hangout-start-value">{usualStart.label}</strong>
+                  </div>
+                )}
+                {endPrediction && (
+                  <div className="hangout-avg hangout-end-soon" title={endPrediction.title}>
+                    <span className="hangout-avg-label">
+                      <Hourglass size={13} aria-hidden="true" /> Likely end
+                    </span>
+                    <strong className="hangout-avg-value hangout-end-value">{endPrediction.valueLabel}</strong>
                   </div>
                 )}
               </div>
