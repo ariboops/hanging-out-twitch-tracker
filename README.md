@@ -1,0 +1,154 @@
+<p align="center">
+  <img src="build/icon.png" alt="Hanging Out app icon" width="112">
+</p>
+
+<h1 align="center">Hanging Out</h1>
+
+<p align="center">A cozy Twitch watchlist with live timers, follow import, friendly alerts, and a system tray companion.</p>
+
+Hanging Out is a desktop and web app for keeping up with your favorite Twitch streamers. See who is live, track your hangouts, and keep your watchlist in one calm place.
+
+## Download
+
+Download the latest Windows installer from [GitHub Releases](https://github.com/ariboops/hanging-out-twitch-tracker/releases/latest). Look for `HangingOut-Setup-<version>-x64.exe`.
+
+The installer lets you pick an install folder and adds desktop and Start menu shortcuts. By default, it installs for the current user. You can choose to install for all users instead. It keeps your data when you uninstall. Unless a build is code-signed, Windows may show a security warning for the unsigned installer.
+
+## Features
+
+- **Watchlist:** Add channels by name or Twitch link. See live status, live timers, average stream length, usual start times, and likely end times.
+- **Search and sorting:** Search all friends, filter by All, Live now, or Favorites, and choose from six sort orders.
+- **Hangout timer:** Press **Watch** to start a timer, copy a ready-to-paste statement, and mark a visit. Undo recent actions.
+- **Follow import:** Connect Twitch to import every channel you follow, or paste up to 500 channel names or links.
+- **Favorites and alerts:** Star favorites, choose alerts for favorites or everyone, and turn sounds or desktop notifications on or off.
+- **Recap and log:** See a weekly recap, a 60-day hangout log, and recommendations based on stream length and visit history.
+- **Personal touches:** Choose from 8 character pictures or 8 color initials, 5 color themes plus System, streamer nicknames, and resizable columns.
+- **Local accounts:** Create an account with a username and password, make a one-time recovery code, and back up or restore your watchlist.
+- **Desktop companion:** Minimizing or closing hides the app in the tray while alerts keep working. On Windows, you can start the app when you sign in.
+- **Demo mode:** Try the demo account with 12 sample streamers and live timers. Simulate a stream going live from Settings.
+- **Update check:** Use **Check for updates** in Settings to compare your version with the latest GitHub Release.
+
+## Run the web app
+
+You need Node.js 22 and npm. CI uses Node.js 22.
+
+```bash
+npm ci
+npm run dev
+```
+
+Open http://localhost:3000. Without Twitch API keys, the app runs in demo mode with friendly sample data.
+
+For a production web server:
+
+```bash
+npm run build
+npm run start
+```
+
+`npm run start` serves the built app from `dist/` at http://localhost:3000. Set `DATA_DIR` to a folder that keeps its files across deploys, such as a mounted data disk.
+
+## Desktop app
+
+```bash
+npm run desktop
+```
+
+This builds the web app and opens the Electron window. The desktop app runs its own server on `http://localhost:43117` because Twitch needs a fixed callback address.
+
+- Closing or minimizing the window hides it in the system tray. Click the heart icon to open it again, or use the tray menu to quit.
+- Live alerts keep checking while the window is hidden.
+- The **Start with Windows** setting opens the app at sign-in in the tray.
+
+The desktop app keeps `config.env` and its `data` folder in one of these user data folders:
+
+- Windows: `%APPDATA%\Hanging Out`
+- macOS: `~/Library/Application Support/Hanging Out`
+- Linux: `~/.config/Hanging Out`
+
+## Connect Twitch
+
+1. Create an app in the [Twitch developer console](https://dev.twitch.tv/console/apps).
+2. Add the callback address for the version you use:
+   - **Desktop app:** `http://localhost:43117/api/twitch/import/callback`
+   - **Web app:** `<PUBLIC_URL>/api/twitch/import/callback`. For local development with no `PUBLIC_URL`, use `http://localhost:3000/api/twitch/import/callback`.
+
+   The Import window shows the exact callback address for your running app. Copy it from there if you are unsure.
+3. Add your Client ID and Client Secret:
+   - **Web app:** Copy `.env.example` to `.env` and fill in `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET`.
+   - **Installed desktop app:** Save the lines below in `config.env` inside the user data folder listed in [Desktop app](#desktop-app), then restart the app:
+
+```dotenv
+TWITCH_CLIENT_ID=your_client_id
+TWITCH_CLIENT_SECRET=your_client_secret
+```
+
+With keys set, live status comes from Twitch and updates arrive through Twitch EventSub. Follow import uses the `user:read:follows` Twitch scope.
+
+## Configuration
+
+| Variable | Used by | Purpose |
+| --- | --- | --- |
+| `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | Web and desktop | Turn on real Twitch data and follow import. Leave empty for demo mode. |
+| `PUBLIC_URL` | Web | Public address of the web app, such as `https://your-app.example.com`. Sets the Twitch callback to `<PUBLIC_URL>/api/twitch/import/callback`. The desktop app ignores this value. |
+| `COOKIE_SECURE` | Web | Set to `true` when the web app is served over HTTPS. |
+| `TRUST_PROXY` | Web | Set to the number of reverse proxies, such as `1`, only when a proxy you control adds `X-Forwarded-For`. |
+| `DATA_DIR` | Web | Folder for the JSON database. Defaults to `./data`, which stores `data/app.json`. |
+| `UPDATE_FEED_URL` | Web and desktop | Override the update feed. By default, the app checks this repository's latest GitHub Release. |
+
+See [.env.example](.env.example) for more notes about each setting.
+
+## Build installers
+
+Build output goes to `release/`, which git ignores.
+
+| Command | Result |
+| --- | --- |
+| `npm run dist:win` | Windows x64 NSIS installer, `.blockmap`, and `latest.yml` |
+| `npm run dist:mac` | macOS universal DMG |
+| `npm run dist:linux` | Linux AppImage and `.deb` |
+| `npm run dist` | Installer for the current platform |
+
+`npm run dist:win` also runs on Linux without Wine. It uses electron-builder's own extractor to make the uninstaller, then removes older installer files from `release/`.
+
+Signing is optional. Unsigned builds work for testing and personal use. For local builds, set `CSC_LINK` and `CSC_KEY_PASSWORD` (or `CSC_NAME`). macOS notarization (Apple's safety check for apps) also needs `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. In GitHub Actions, use the secret names shown in the workflow file.
+
+### GitHub Actions
+
+The [Build desktop installers](.github/workflows/desktop-installers.yml) workflow runs in these cases:
+
+- **A tag that starts with `v` is pushed:** It builds Windows, macOS, and Linux installers. Then it creates or updates the GitHub Release for that same tag.
+- **A manual run from a branch:** It builds the installers as downloadable files in the workflow run. It does not publish a release.
+- **A manual run from a tag that starts with `v`:** It builds the installers and updates the release for that tag.
+
+The workflow runs `node scripts/write-update-default.mjs` before building. This saves this repository's GitHub Releases address in the build, so update checks use it by default. If you fork this project and build locally, run that script before packaging so your installers check your repository's releases.
+
+Optional repository secrets: `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` turn on the live Twitch checks (the checks skip when the secrets are empty). Signing secrets are named in the workflow file.
+
+## Tests
+
+```bash
+npm run build             # TypeScript check and production web build
+npm run test:import       # All offline test suites
+npm run test:live-twitch  # Live Twitch API checks; skips without keys
+```
+
+`npm run test:import` runs the offline checks for Twitch import, recap, EventSub, recommendations, the UI, the desktop main process, and the Windows installer helper. You can run narrower checks with `npm run test:ui`, `npm run test:desktop`, `npm run test:win-helper`, and the other scripts in [package.json](package.json).
+
+## Project structure
+
+```text
+.github/workflows/desktop-installers.yml  Build and release workflow
+build/             App icons for installers
+electron/          Electron main process, preload script, and tray behavior
+src/               React and TypeScript interface
+server/            Express server, Twitch client, EventSub, JSON store, update check
+shared/            Shared helpers for themes, avatars, recap, layout, and recommendations
+scripts/           Tests and build helpers
+release/           Generated installers (not in git)
+data/              Local JSON database (not in git)
+```
+
+## Your data
+
+The web server saves accounts and watchlists in `data/app.json` (or `DATA_DIR/app.json`). The desktop app saves its data in the `data` folder inside its user data folder. Passwords are hashed with bcrypt. Keep your data folder and watchlist backup files private.
