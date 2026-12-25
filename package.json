@@ -4,7 +4,7 @@
   "version": "1.0.1",
   "private": true,
   "description": "A cozy Twitch watchlist with live timers, follow import, friendly alerts and a system tray companion.",
-  "homepage": "https://hangingout.app",
+  "homepage": "https://github.com/ariboops/hanging-out-twitch-tracker",
   "repository": "ariboops/hanging-out-twitch-tracker",
   "desktopName": "hanging-out",
   "author": "Hanging Out",
