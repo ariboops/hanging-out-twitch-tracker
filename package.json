@@ -1,0 +1,50 @@
+{
+  "name": "hanging-out",
+  "productName": "Hanging Out",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A cozy Twitch watchlist with live timers, follow import, friendly alerts and a system tray companion.",
+  "homepage": "https://hangingout.app",
+  "repository": "ariboops/hanging-out-twitch-tracker",
+  "desktopName": "hanging-out",
+  "author": "Hanging Out",
+  "license": "UNLICENSED",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "node server/index.mjs --dev --host 0.0.0.0 --port 3000",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server/index.mjs --prod --host 0.0.0.0 --port 3000",
+    "icons": "node scripts/make-icons.mjs",
+    "test:import": "node scripts/test-twitch-import.mjs && node scripts/test-recap.mjs && node scripts/test-eventsub.mjs && node scripts/test-recommend.mjs && node scripts/test-recommend-actions.mjs && node scripts/test-desktop-main.cjs",
+    "test:recap": "node scripts/test-recap.mjs",
+    "test:eventsub": "node scripts/test-eventsub.mjs",
+    "test:recommend": "node scripts/test-recommend.mjs",
+    "test:actions": "node scripts/test-recommend-actions.mjs",
+    "test:desktop": "node scripts/test-desktop-main.cjs",
+    "desktop": "npm run build && electron .",
+    "dist": "npm run build && electron-builder --publish never",
+    "dist:linux": "npm run build && electron-builder --linux --x64 --publish never",
+    "dist:win": "npm run build && electron-builder --win --x64 --publish never",
+    "dist:mac": "npm run build && electron-builder --mac --universal --publish never"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.2",
+    "express": "^4.21.2"
+  },
+  "devDependencies": {
+    "@fontsource-variable/fraunces": "^5.2.8",
+    "@fontsource-variable/nunito": "^5.2.8",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^38.0.0",
+    "electron-builder": "^26.18.0",
+    "happy-dom": "^20.0.11",
+    "lucide-react": "^0.468.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3"
+  }
+}
