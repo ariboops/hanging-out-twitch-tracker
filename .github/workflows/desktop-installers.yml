@@ -23,8 +23,12 @@ jobs:
             artifact: windows-installer
             files: |
               release/*.exe
+              release/*.exe.blockmap
+              release/latest.yml
+          # Use the Intel runner. GitHub's arm64 macOS runners (macos-latest)
+          # are often short on capacity and cancel the job before it starts.
           - name: macOS
-            os: macos-latest
+            os: macos-15-intel
             command: npm run dist:mac
             artifact: macos-installer
             files: |
@@ -103,7 +107,19 @@ jobs:
       - name: Check installer files
         run: |
           ls -lh release-assets
-          test -n "$(ls -A release-assets)"
+          version="${GITHUB_REF_NAME#v}"
+          for file in \
+            "HangingOut-Setup-${version}-x64.exe" \
+            "HangingOut-Setup-${version}-x64.exe.blockmap" \
+            "latest.yml" \
+            "HangingOut-${version}-universal.dmg" \
+            "HangingOut-${version}-x86_64.AppImage" \
+            "hanging-out_${version}_amd64.deb"; do
+            if [ ! -f "release-assets/$file" ]; then
+              echo "Missing release file: $file"
+              exit 1
+            fi
+          done
 
       - name: Create GitHub Release
         env:

@@ -10,9 +10,13 @@ Hanging Out is a desktop and web app for keeping up with your favorite Twitch st
 
 ## Download
 
-Download the latest Windows installer from [GitHub Releases](https://github.com/ariboops/hanging-out-twitch-tracker/releases/latest). Look for `HangingOut-Setup-<version>-x64.exe`.
+Download the latest installers from [GitHub Releases](https://github.com/ariboops/hanging-out-twitch-tracker/releases/latest):
 
-The installer lets you pick an install folder and adds desktop and Start menu shortcuts. By default, it installs for the current user. You can choose to install for all users instead. It keeps your data when you uninstall. Unless a build is code-signed, Windows may show a security warning for the unsigned installer.
+- **Windows:** `HangingOut-Setup-<version>-x64.exe`. The installer lets you pick an install folder and adds desktop and Start menu shortcuts. By default, it installs for the current user. You can choose to install for all users instead. It keeps your data when you uninstall.
+- **macOS:** `HangingOut-<version>-universal.dmg`. Open the disk image and drag Hanging Out to Applications. It runs on Apple silicon and Intel Macs.
+- **Linux:** `HangingOut-<version>-x86_64.AppImage` or the Debian package `hanging-out_<version>_amd64.deb`. Make the AppImage executable before you run it.
+
+Builds are not code-signed yet. Windows may show a security warning for the installer. macOS may block the first open of the app: right-click the app and choose Open, or use System Settings > Privacy & Security > Open Anyway.
 
 ## Features
 
