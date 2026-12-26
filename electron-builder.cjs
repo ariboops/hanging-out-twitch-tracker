@@ -11,6 +11,13 @@
 //   APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID are set.
 //   Without a certificate the macOS build uses a local ad-hoc signature.
 
+// GitHub Actions sets optional signing variables to empty strings when the
+// matching secrets are missing. electron-builder treats an empty CSC_LINK on
+// macOS as a certificate path and fails, so remove blank values first.
+for (const name of ['CSC_LINK', 'CSC_KEY_PASSWORD', 'APPLE_ID', 'APPLE_APP_SPECIFIC_PASSWORD', 'APPLE_TEAM_ID']) {
+  if (process.env[name] !== undefined && !process.env[name].trim()) delete process.env[name];
+}
+
 const hasValue = (name) => Boolean((process.env[name] || '').trim());
 const macSigningConfigured =
   hasValue('CSC_LINK') || hasValue('CSC_NAME') || process.env.CSC_IDENTITY_AUTO_DISCOVERY === 'true';
