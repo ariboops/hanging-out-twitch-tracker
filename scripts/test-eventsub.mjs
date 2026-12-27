@@ -303,6 +303,44 @@ check(
     defaultFeedCalls[0] === DEFAULT_UPDATE_FEED_URL,
   JSON.stringify({ updateResult, defaultFeedCalls }),
 );
+// Real GitHub release API reply: url is the API data address, html_url is the release page.
+const githubReleaseReply = {
+  url: 'https://api.github.com/repos/ariboops/hanging-out-twitch-tracker/releases/499031711',
+  assets_url: 'https://api.github.com/repos/ariboops/hanging-out-twitch-tracker/releases/499031711/assets',
+  upload_url: 'https://uploads.github.com/repos/ariboops/hanging-out-twitch-tracker/releases/499031711/assets{?name,label}',
+  html_url: 'https://github.com/ariboops/hanging-out-twitch-tracker/releases/tag/v1.5.0',
+  id: 499031711,
+  author: { login: 'github-actions[bot]', type: 'Bot' },
+  node_id: 'RE_kwDOBaB7m84fcQ',
+  tag_name: 'v1.5.0',
+  target_commitish: 'main',
+  name: 'v1.5.0',
+  draft: false,
+  prerelease: false,
+  created_at: '2026-12-26T17:03:30Z',
+  published_at: '2026-12-27T00:53:56Z',
+  assets: [],
+  tarball_url: 'https://api.github.com/repos/ariboops/hanging-out-twitch-tracker/tarball/v1.5.0',
+  zipball_url: 'https://api.github.com/repos/ariboops/hanging-out-twitch-tracker/zipball/v1.5.0',
+  body: '**Full Changelog**: https://github.com/ariboops/hanging-out-twitch-tracker/compare/v1.0.4...v1.5.0',
+};
+updateResult = await checkForUpdate({
+  currentVersion: '1.0.0',
+  feedUrl: DEFAULT_UPDATE_FEED_URL,
+  fetchImpl: async () => new Response(JSON.stringify(githubReleaseReply), { status: 200 }),
+});
+check(
+  'a GitHub release reply links to the release page, not the API data address',
+  updateResult.configured === true &&
+    updateResult.updateAvailable === true &&
+    updateResult.currentVersion === '1.0.0' &&
+    updateResult.latestVersion === '1.5.0' &&
+    updateResult.url === githubReleaseReply.html_url &&
+    updateResult.url !== githubReleaseReply.url &&
+    updateResult.notes === githubReleaseReply.body &&
+    parseUpdateFeed(githubReleaseReply)?.url === githubReleaseReply.html_url,
+  JSON.stringify(updateResult),
+);
 updateResult = await checkForUpdate({ currentVersion: '1.0.0', feedUrl: 'https://updates.example.test/latest.json', fetchImpl: feedOk });
 check(
   'a newer feed version reports an update with its link and notes',

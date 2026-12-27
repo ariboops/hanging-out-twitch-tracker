@@ -81,7 +81,9 @@ export function resolveUpdateFeedUrl({ envUrl, bakedUrl } = {}) {
 export function parseUpdateFeed(data) {
   if (!data || typeof data !== 'object') return null;
   const version = String(data.version ?? data.tag_name ?? '').trim();
-  const url = cleanUrl(data.url ?? data.html_url);
+  // GitHub's release API puts its data address in url and the release page in html_url.
+  // Prefer the release page, and keep url for our own { version, url, notes } feed.
+  const url = cleanUrl(data.html_url) || cleanUrl(data.url);
   if (!version || !url) return null;
   const notes = typeof data.notes === 'string' ? data.notes : typeof data.body === 'string' ? data.body : '';
   return { version: version.replace(/^v/i, ''), url, notes: notes.trim().slice(0, 600) };
