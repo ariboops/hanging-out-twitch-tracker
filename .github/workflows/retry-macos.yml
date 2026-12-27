@@ -1,0 +1,75 @@
+name: Retry macOS installer build
+
+# GitHub cancels a queued macOS job after about 15 minutes when it has no
+# hosted runner for it. The release still publishes without macOS, because
+# the release job does not need the macOS job. This workflow starts a new
+# attempt for such a run, so the macOS installer is added to the release when
+# a runner becomes free.
+
+on:
+  workflow_run:
+    workflows:
+      - Build desktop installers
+    types:
+      - completed
+
+permissions: {}
+
+jobs:
+  retry:
+    name: Rerun a macOS build that got no runner
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Rerun failed jobs when only the macOS build got no runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          max_attempts=20
+          if [ "$RUN_ATTEMPT" -ge "$max_attempts" ]; then
+            echo "Attempt $RUN_ATTEMPT of $max_attempts. Stop retrying the macOS build." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          jobs_file=$(mktemp)
+          # The jobs API can lag a few seconds after a run completes.
+          for read in 1 2 3 4; do
+            if gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" > "$jobs_file"; then
+              if jq -e '(.jobs | length) > 0 and all(.jobs[]; .status == "completed")' "$jobs_file" > /dev/null; then
+                break
+              fi
+            fi
+            sleep 10
+          done
+          # A job that never got a runner has no runner id and no steps.
+          # Retry only when the macOS build is the only job that did not pass
+          # and it never started. A real build failure stays red.
+          if jq -e '
+            def bad: select(.conclusion != "success" and .conclusion != "skipped");
+            (.jobs | length) > 0
+            and all(.jobs[]; .status == "completed")
+            and ([.jobs[] | bad] | length == 1)
+            and all(.jobs[] | bad;
+              .name == "Build macOS installer"
+              and (.runner_id // 0) == 0
+              and ((.steps // []) | length) == 0)
+          ' "$jobs_file" > /dev/null; then
+            if gh api --method POST "/repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/rerun-failed-jobs" > /dev/null; then
+              echo "Attempt $RUN_ATTEMPT: the macOS build got no runner. Started a new attempt." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "Attempt $RUN_ATTEMPT: could not start a new attempt." >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          else
+            jq -r '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")
+              | "\(.name): \(.conclusion), runner id \(.runner_id // 0), steps \((.steps // []) | length)"' "$jobs_file" >> "$GITHUB_STEP_SUMMARY" || true
+            echo "No automatic retry: the run did not fail only because the macOS build got no runner." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          rm -f "$jobs_file"

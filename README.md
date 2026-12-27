@@ -121,7 +121,7 @@ Signing is optional. Unsigned builds work for testing and personal use. For loca
 
 The [Build desktop installers](.github/workflows/desktop-installers.yml) workflow runs in these cases:
 
-- **A tag that starts with `v` is pushed:** It builds Windows, macOS, and Linux installers. Then it creates or updates the GitHub Release for that same tag.
+- **A tag that starts with `v` is pushed:** It builds Windows, macOS, and Linux installers. When the Windows and Linux builds pass, it creates or updates the GitHub Release for that same tag. The macOS build runs in its own job: it adds the DMG to the release when it finishes, so a slow or missing macOS runner does not hold up the release. When GitHub cancels the macOS job without a runner, the [Retry macOS installer build](.github/workflows/retry-macos.yml) workflow starts a new attempt (up to 20) until a runner frees up.
 - **A manual run from a branch:** It builds the installers as downloadable files in the workflow run. It does not publish a release.
 - **A manual run from a tag that starts with `v`:** It builds the installers and updates the release for that tag.
 
@@ -143,6 +143,7 @@ npm run test:live-twitch  # Live Twitch API checks; skips without keys
 
 ```text
 .github/workflows/desktop-installers.yml  Build and release workflow
+.github/workflows/retry-macos.yml         Retry a macOS build that got no runner
 build/             App icons for installers
 electron/          Electron main process, preload script, and tray behavior
 src/               React and TypeScript interface
