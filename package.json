@@ -1,7 +1,7 @@
 {
   "name": "hanging-out",
   "productName": "Hanging Out",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "private": true,
   "description": "A cozy Twitch watchlist with live timers, follow import, friendly alerts and a system tray companion.",
   "homepage": "https://github.com/ariboops/hanging-out-twitch-tracker",
