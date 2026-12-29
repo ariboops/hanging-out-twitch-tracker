@@ -168,9 +168,9 @@ function pngFor(size) {
   return pngCache.get(size);
 }
 
+// electron/tray.png is a custom 32x32 tray asset, so this script does not generate it.
 const targets = [
   ['electron/icon.png', 256],
-  ['electron/tray.png', 32],
   ['public/favicon.png', 64],
 ];
 
