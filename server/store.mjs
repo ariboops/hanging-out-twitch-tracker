@@ -11,6 +11,7 @@ export function emptyDb() {
     seededAt: null,
     users: [],
     sessions: {},
+    passwordResets: {},
     oauthStates: {},
     channels: {},
   };
@@ -64,6 +65,7 @@ export class Store {
         ...parsed,
         users,
         sessions: parsed.sessions || {},
+        passwordResets: parsed.passwordResets || {},
         oauthStates: parsed.oauthStates || {},
         channels: parsed.channels || {},
       };

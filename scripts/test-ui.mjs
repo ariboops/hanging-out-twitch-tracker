@@ -101,6 +101,8 @@ let undo = null;
 let snapshot = null;
 const nicknameRequests = [];
 const registerRequests = [];
+const resetRequests = [];
+const resetConfirms = [];
 let updateResponse = {
   configured: true,
   currentVersion: '1.0.0',
@@ -213,6 +215,19 @@ globalThis.fetch = async (input, init = {}) => {
       weeklyRecap,
     });
   }
+  if (url === '/api/auth/password-reset/request' && method === 'POST') {
+    const body = JSON.parse(init.body || '{}');
+    resetRequests.push(body);
+    return jsonResponse(200, {
+      ok: true,
+      message: 'If that account has an email address, a reset link is on its way. Check your inbox and spam folder.',
+    });
+  }
+  if (url === '/api/auth/password-reset/confirm' && method === 'POST') {
+    const body = JSON.parse(init.body || '{}');
+    resetConfirms.push(body);
+    return jsonResponse(200, { user });
+  }
   if (url === '/api/auth/register' && method === 'POST') {
     const body = JSON.parse(init.body || '{}');
     registerRequests.push(body);
@@ -221,6 +236,7 @@ globalThis.fetch = async (input, init = {}) => {
         id: 'new-fun-pal',
         username: body.username,
         displayName: body.displayName,
+        email: body.email || null,
         avatarSeed: body.avatarSeed,
         avatarUrl: makeAvatar(body.displayName, body.avatarSeed),
       },
@@ -379,8 +395,9 @@ try {
     };
     await act(async () => {
       setSignupInput(signupInputs[0], 'Fun Pal');
-      setSignupInput(signupInputs[1], 'fun_pal');
-      setSignupInput(signupInputs[2], 'a-good-password');
+      setSignupInput(signupInputs[1], 'fun@example.com');
+      setSignupInput(signupInputs[2], 'fun_pal');
+      setSignupInput(signupInputs[3], 'a-good-password');
     });
     await act(async () => {
       signupContainer.querySelector('.auth-form button[type="submit"]')?.click();
@@ -392,6 +409,7 @@ try {
     check(
       'creating an account sends the chosen fun profile picture',
       registerRequests[0]?.displayName === 'Fun Pal' &&
+        registerRequests[0]?.email === 'fun@example.com' &&
         registerRequests[0]?.username === 'fun_pal' &&
         registerRequests[0]?.password === 'a-good-password' &&
         registerRequests[0]?.avatarSeed === 9 &&
@@ -404,6 +422,114 @@ try {
       signupRoot.unmount();
     });
     signupContainer.remove();
+  }
+
+  // Forgot password: email reset form, then the new-password form opened by a reset link.
+  const resetMeta = {
+    mode: 'demo',
+    twitchConfigured: false,
+    demoAvailable: true,
+    desktop: false,
+    emailResetAvailable: true,
+    callbackUrl: 'http://localhost/api/twitch/import/callback',
+  };
+  const resetContainer = document.createElement('div');
+  document.body.appendChild(resetContainer);
+  const resetRoot = createRoot(resetContainer);
+  const setResetInput = (input, value) => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(input, value);
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  };
+  let resetAuthed = 0;
+  let linkRoot = null;
+  try {
+    await act(async () => {
+      resetRoot.render(
+        React.createElement(AuthScreen, {
+          meta: resetMeta,
+          onAuthed: async () => {
+            resetAuthed += 1;
+          },
+          pushToast: () => {},
+        }),
+      );
+    });
+    const resetButtons = () => [...resetContainer.querySelectorAll('button')];
+    await act(async () => {
+      resetButtons()
+        .find((button) => normalizedText(button) === 'Forgot password?')
+        ?.click();
+    });
+    check(
+      'forgot password shows the email reset form with both reset options',
+      normalizedText(resetContainer.querySelector('.auth-card-top h2')) === 'Reset your password' &&
+        resetButtons().some((button) => normalizedText(button) === 'Email link') &&
+        resetButtons().some((button) => normalizedText(button) === 'Recovery code') &&
+        normalizedText(resetContainer.querySelector('.auth-form button[type="submit"]')) === 'Send reset link',
+      JSON.stringify({ heading: normalizedText(resetContainer.querySelector('.auth-card-top h2')) }),
+    );
+    await act(async () => {
+      setResetInput(resetContainer.querySelector('.auth-form input'), 'alice@example.com');
+    });
+    await act(async () => {
+      resetContainer.querySelector('.auth-form button[type="submit"]')?.click();
+    });
+    await waitFor(
+      () => resetRequests.length === 1 && Boolean(resetContainer.querySelector('.form-notice')),
+      'the email reset request',
+    );
+    check(
+      'email reset request sends the username or email and shows the generic notice',
+      resetRequests[0]?.identifier === 'alice@example.com' &&
+        /reset link is on its way/.test(normalizedText(resetContainer.querySelector('.form-notice'))),
+      JSON.stringify({ request: resetRequests[0] }),
+    );
+    await act(async () => {
+      resetRoot.unmount();
+    });
+
+    window.history.replaceState({}, '', '/?reset=link-token-for-ui');
+    linkRoot = createRoot(resetContainer);
+    await act(async () => {
+      linkRoot.render(
+        React.createElement(AuthScreen, {
+          meta: resetMeta,
+          onAuthed: async () => {
+            resetAuthed += 1;
+          },
+          pushToast: () => {},
+        }),
+      );
+    });
+    check(
+      'a reset link opens the new password form',
+      normalizedText(resetContainer.querySelector('.auth-card-top h2')) === 'Choose a new password' &&
+        normalizedText(resetContainer.querySelector('.auth-form button[type="submit"]')) === 'Set new password',
+      JSON.stringify({ heading: normalizedText(resetContainer.querySelector('.auth-card-top h2')) }),
+    );
+    await act(async () => {
+      setResetInput(resetContainer.querySelector('.auth-form input'), 'a-new-password');
+    });
+    await act(async () => {
+      resetContainer.querySelector('.auth-form button[type="submit"]')?.click();
+    });
+    await waitFor(() => resetConfirms.length === 1 && resetAuthed === 1, 'the reset link confirm request');
+    check(
+      'reset link submit sends the token and new password and clears the link from the address',
+      resetConfirms[0]?.token === 'link-token-for-ui' &&
+        resetConfirms[0]?.newPassword === 'a-new-password' &&
+        !window.location.search.includes('reset='),
+      JSON.stringify({ confirm: resetConfirms[0], search: window.location.search }),
+    );
+  } finally {
+    if (linkRoot) {
+      await act(async () => {
+        linkRoot.unmount();
+      });
+    }
+    window.history.replaceState({}, '', '/');
+    resetContainer.remove();
   }
 
   const predictionNow = Date.parse('2026-12-25T12:00:00Z');

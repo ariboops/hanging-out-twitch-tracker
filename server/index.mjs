@@ -19,6 +19,11 @@ try {
   } else {
     console.log('Twitch API keys found. Live data and follow import are active.');
   }
+  if (process.env.RESEND_API_KEY && process.env.EMAIL_FROM) {
+    console.log('Email password reset is active.');
+  } else {
+    console.log('Email password reset is off. Add RESEND_API_KEY and EMAIL_FROM to turn it on. Recovery codes still work.');
+  }
 
   const shutdown = async () => {
     try {

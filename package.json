@@ -14,7 +14,7 @@
   "scripts": {
     "dev": "node server/index.mjs --dev --host 0.0.0.0 --port 3000",
     "build": "tsc --noEmit && vite build",
-    "start": "node server/index.mjs --prod --host 0.0.0.0 --port 3000",
+    "start": "node server/index.mjs --prod --host 0.0.0.0",
     "icons": "node scripts/make-icons.mjs",
     "test:import": "node scripts/test-twitch-import.mjs && node scripts/test-sync-streaks.mjs && node scripts/test-recap.mjs && node scripts/test-eventsub.mjs && node scripts/test-recommend.mjs && node scripts/test-recommend-actions.mjs && node scripts/test-ui.mjs && node scripts/test-desktop-main.cjs && node scripts/test-build-win-installer.mjs",
     "test:sync-streaks": "node scripts/test-sync-streaks.mjs",
@@ -25,6 +25,7 @@
     "test:ui": "node scripts/test-ui.mjs",
     "test:live-twitch": "node scripts/test-live-twitch.mjs",
     "test:desktop": "node scripts/test-desktop-main.cjs",
+    "test:password-reset": "node scripts/test-password-reset.mjs",
     "test:win-helper": "node scripts/test-build-win-installer.mjs",
     "desktop": "npm run build && electron .",
     "dist": "npm run build && electron-builder --publish never",

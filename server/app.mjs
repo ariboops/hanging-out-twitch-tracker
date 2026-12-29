@@ -27,6 +27,7 @@ import {
 } from '../shared/recommend-settings.mjs';
 import { DEFAULT_THEME, THEME_IDS } from '../shared/themes.mjs';
 import * as twitch from './twitch.mjs';
+import { emailConfigured, sendPasswordResetEmail } from './email.mjs';
 import desktopConfig from '../shared/desktop-config.cjs';
 
 const { TWITCH_CALLBACK_PATH } = desktopConfig;
@@ -42,6 +43,11 @@ const MAX_TEXT_IMPORT = 500;
 const UNDO_WINDOW_MS = 5 * 60 * 1000;
 const UPDATE_CACHE_MS = 10 * 60 * 1000;
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+const RESET_WINDOW_MS = 15 * 60 * 1000;
+const MAX_RESET_REQUESTS = 10;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_MAX = 254;
 
 function makeRecoveryCode() {
   const bytes = crypto.randomBytes(12);
@@ -52,6 +58,14 @@ function makeRecoveryCode() {
 
 function normalizeRecoveryCode(value) {
   return String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+/** Empty string for a blank email, lowercase address when valid, or null when invalid. */
+function normalizeEmail(value) {
+  const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (!email) return '';
+  if (email.length > EMAIL_MAX || !EMAIL_RE.test(email)) return null;
+  return email;
 }
 
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,20}$/;
@@ -370,6 +384,44 @@ function buildApi(app, store, runtime) {
     runtime.loginAttempts.set(key, list.slice(-MAX_LOGIN_ATTEMPTS));
   }
 
+  function findUserByIdentifier(identifier) {
+    const needle = String(identifier || '').trim().toLowerCase();
+    if (!needle) return null;
+    return (
+      db().users.find(
+        (user) => !user.isDemo && (user.username === needle || (user.email && user.email.toLowerCase() === needle)),
+      ) || null
+    );
+  }
+
+  function emailInUse(email, exceptUserId) {
+    return db().users.some(
+      (user) =>
+        !user.isDemo && user.id !== exceptUserId && Boolean(user.email) && user.email.toLowerCase() === email,
+    );
+  }
+
+  function clearPasswordResets(userId) {
+    if (!db().passwordResets) return;
+    for (const [hash, reset] of Object.entries(db().passwordResets)) {
+      if (reset.userId === userId) delete db().passwordResets[hash];
+    }
+  }
+
+  function resetBlocked(key) {
+    const now = Date.now();
+    const recent = (runtime.resetRequests.get(key) || []).filter((time) => now - time < RESET_WINDOW_MS);
+    if (recent.length === 0) runtime.resetRequests.delete(key);
+    else runtime.resetRequests.set(key, recent);
+    return recent.length >= MAX_RESET_REQUESTS;
+  }
+
+  function noteResetRequest(key) {
+    const list = runtime.resetRequests.get(key) || [];
+    list.push(Date.now());
+    runtime.resetRequests.set(key, list.slice(-MAX_RESET_REQUESTS));
+  }
+
   function findItem(user, login) {
     return user.watchlist.find((item) => item.login === login);
   }
@@ -609,6 +661,7 @@ function buildApi(app, store, runtime) {
       demoAvailable: demoAvailable(),
       desktop: Boolean(runtime.desktopOrigin),
       callbackUrl: `${getImportOrigin(req)}${TWITCH_CALLBACK_PATH}`,
+      emailResetAvailable: emailConfigured(),
       ...(runtime.envFile ? { configFile: runtime.envFile } : {}),
     });
   });
@@ -634,14 +687,22 @@ function buildApi(app, store, runtime) {
       if (Buffer.byteLength(password, 'utf8') > 72) {
         throw httpError(400, 'That password is too long. Use 72 characters or fewer.');
       }
+      const email = normalizeEmail(body.email);
+      if (email === null) {
+        throw httpError(400, 'Enter a valid email address, or leave it empty.');
+      }
       if (db().users.some((user) => user.username === username)) {
         throw httpError(409, 'That username is already taken. Try another one.');
+      }
+      if (email && db().users.some((user) => !user.isDemo && user.email && user.email.toLowerCase() === email)) {
+        throw httpError(409, 'That email address is already used by another account.');
       }
 
       const user = {
         id: crypto.randomUUID(),
         username,
         displayName,
+        email: email || null,
         avatarSeed,
         avatarUrl: makeAvatar(displayName, avatarSeed),
         passwordHash: bcrypt.hashSync(password, 10),
@@ -717,6 +778,7 @@ function buildApi(app, store, runtime) {
       runtime.loginAttempts.delete(key);
       user.passwordHash = bcrypt.hashSync(newPassword, 10);
       user.recoveryCodeHash = null;
+      clearPasswordResets(user.id);
       for (const [hash, session] of Object.entries(db().sessions)) {
         if (session.userId === user.id) delete db().sessions[hash];
       }
@@ -733,6 +795,96 @@ function buildApi(app, store, runtime) {
     req.user.recoveryCodeHash = bcrypt.hashSync(normalizeRecoveryCode(code), 10);
     store.save();
     res.json({ code, user: publicUser(req.user) });
+  });
+
+  // Email password reset: request a single-use link, then set a new password with it.
+  app.post('/api/auth/password-reset/request', async (req, res, next) => {
+    try {
+      const body = req.body || {};
+      const identifier = typeof body.identifier === 'string' ? body.identifier.trim() : '';
+      const key = req.ip || 'unknown';
+      if (resetBlocked(key)) {
+        throw httpError(429, 'Too many reset requests. Wait a few minutes, then try again.');
+      }
+      if (!emailConfigured()) {
+        throw httpError(503, 'Email password reset is not set up on this server. Use a recovery code instead.');
+      }
+      if (!identifier) throw httpError(400, 'Enter your username or email address.');
+      noteResetRequest(key);
+      const message =
+        'If that account has an email address, a reset link is on its way. Check your inbox and spam folder.';
+      const user = findUserByIdentifier(identifier);
+      if (!user || !user.email) {
+        res.json({ ok: true, message });
+        return;
+      }
+      if (!db().passwordResets) db().passwordResets = {};
+      clearPasswordResets(user.id);
+      const token = crypto.randomBytes(32).toString('hex');
+      const hash = sha256(token);
+      db().passwordResets[hash] = { userId: user.id, expiresAt: Date.now() + PASSWORD_RESET_TTL_MS };
+      store.save();
+      try {
+        await sendPasswordResetEmail({
+          to: user.email,
+          displayName: user.displayName,
+          resetUrl: `${getOrigin(req)}/?reset=${token}`,
+          expiresMinutes: Math.round(PASSWORD_RESET_TTL_MS / 60_000),
+        });
+      } catch (emailError) {
+        console.error('Password reset email failed:', emailError.message);
+        delete db().passwordResets[hash];
+        store.save();
+        throw httpError(502, 'We could not send the reset email right now. Try again later.');
+      }
+      res.json({ ok: true, message });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/auth/password-reset/confirm', (req, res, next) => {
+    try {
+      const body = req.body || {};
+      const token = typeof body.token === 'string' ? body.token.trim() : '';
+      const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
+      const key = authKey(req, 'password-reset');
+      if (loginBlocked(key)) {
+        throw httpError(429, 'Too many tries. Wait a few minutes, then try again.');
+      }
+      if (newPassword.length < 8) {
+        throw httpError(400, 'Passwords need at least 8 characters.');
+      }
+      if (Buffer.byteLength(newPassword, 'utf8') > 72) {
+        throw httpError(400, 'That password is too long. Use 72 characters or fewer.');
+      }
+      const invalid = () => httpError(400, 'That reset link is invalid or has expired. Request a new one.');
+      if (!token) throw invalid();
+      const resets = db().passwordResets || {};
+      const hash = sha256(token);
+      const reset = resets[hash];
+      const user = reset ? db().users.find((candidate) => candidate.id === reset.userId && !candidate.isDemo) : null;
+      if (!reset || reset.expiresAt < Date.now() || !user) {
+        if (reset) {
+          delete resets[hash];
+          store.save();
+        }
+        noteFailedLogin(key);
+        throw invalid();
+      }
+      runtime.loginAttempts.delete(key);
+      user.passwordHash = bcrypt.hashSync(newPassword, 10);
+      user.recoveryCodeHash = null;
+      clearPasswordResets(user.id);
+      for (const [sessionHash, session] of Object.entries(db().sessions)) {
+        if (session.userId === user.id) delete db().sessions[sessionHash];
+      }
+      undoSnapshots.delete(user.id);
+      startSession(res, user.id);
+      res.json({ user: publicUser(user) });
+    } catch (error) {
+      next(error);
+    }
   });
 
   app.post('/api/auth/demo', (req, res, next) => {
@@ -781,6 +933,18 @@ function buildApi(app, store, runtime) {
       }
       if ('avatarSeed' in body) {
         updates.avatarSeed = clampSeed(body.avatarSeed, user.avatarSeed ?? 0);
+      }
+      if ('email' in body) {
+        const email = normalizeEmail(body.email);
+        if (email === null) throw httpError(400, 'Enter a valid email address, or leave it empty.');
+        if (email && emailInUse(email, user.id)) {
+          throw httpError(409, 'That email address is already used by another account.');
+        }
+        if ((user.email || '') !== email) {
+          updates.email = email || null;
+          // A link sent to the old address must stop working after an email change.
+          clearPasswordResets(user.id);
+        }
       }
       if ('displayName' in body || 'avatarSeed' in body) {
         updates.avatarUrl = makeAvatar(
@@ -1593,6 +1757,7 @@ export async function startServer({
     desktopOrigin: fixedDesktopOrigin,
     envFile: resolvedEnvFile,
     loginAttempts: new Map(),
+    resetRequests: new Map(),
     syncRealChannels: null,
     enqueueAveragesForUser: null,
     syncPromise: null,

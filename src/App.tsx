@@ -440,11 +440,14 @@ export default function App() {
         const metaResponse = await api<Meta>(`/meta?origin=${encodeURIComponent(window.location.origin)}`);
         if (cancelled) return;
         setMeta(metaResponse);
-        try {
-          await hydrateSession();
-        } catch (error) {
-          if (!(error instanceof ApiError) || error.status !== 401) {
-            if (!cancelled) setBootError(errorMessage(error));
+        // A password reset link must open the reset form even when this browser has a session.
+        if (!new URLSearchParams(window.location.search).has('reset')) {
+          try {
+            await hydrateSession();
+          } catch (error) {
+            if (!(error instanceof ApiError) || error.status !== 401) {
+              if (!cancelled) setBootError(errorMessage(error));
+            }
           }
         }
       } catch (error) {

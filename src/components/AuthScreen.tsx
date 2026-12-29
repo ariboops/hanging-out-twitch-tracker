@@ -23,6 +23,7 @@ interface AuthScreenProps {
 }
 
 type AuthTab = 'signin' | 'signup';
+type ResetMethod = 'email' | 'code';
 
 const PREVIEW_FRIENDS = [
   { name: 'Luna Rae', login: 'lunarae', seed: 0, liveFor: '2:14:08', game: 'Minecraft' },
@@ -30,12 +31,24 @@ const PREVIEW_FRIENDS = [
   { name: 'Pixel Pilot', login: 'pixelpilot', seed: 5, liveFor: '0:47:31', game: 'Valorant' },
 ];
 
+const RESET_SENT_MESSAGE =
+  'If that account has an email address, a reset link is on its way. Check your inbox and spam folder.';
+
+function readResetToken() {
+  if (typeof window === 'undefined') return '';
+  return new URLSearchParams(window.location.search).get('reset') || '';
+}
+
 export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
   const [tab, setTab] = useState<AuthTab>('signin');
   const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [password, setPassword] = useState('');
-  const [recovery, setRecovery] = useState(false);
+  const [resetMethod, setResetMethod] = useState<ResetMethod | null>(null);
+  const [resetIdentifier, setResetIdentifier] = useState('');
+  const [resetSent, setResetSent] = useState(false);
+  const [resetToken] = useState(readResetToken);
   const [recoveryCode, setRecoveryCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -46,16 +59,74 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
   const switchTab = (next: AuthTab) => {
     if (busy) return;
     setTab(next);
-    setRecovery(false);
+    setResetMethod(null);
+    setResetIdentifier('');
+    setResetSent(false);
     setRecoveryCode('');
     setNewPassword('');
     setError('');
   };
 
+  const chooseResetMethod = (method: ResetMethod) => {
+    if (busy) return;
+    setResetMethod(method);
+    setResetSent(false);
+    setError('');
+  };
+
+  const leaveResetLink = () => {
+    window.history.replaceState({}, '', window.location.pathname);
+    window.location.reload();
+  };
+
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setError('');
-    if (recovery) {
+
+    if (resetToken) {
+      if (newPassword.length < 8) {
+        setError('New passwords need at least 8 characters.');
+        return;
+      }
+      setBusy(true);
+      try {
+        await api('/auth/password-reset/confirm', {
+          method: 'POST',
+          body: { token: resetToken, newPassword },
+        });
+        window.history.replaceState({}, '', window.location.pathname);
+        await onAuthed();
+        pushToast('Password updated. You are signed in.', 'success');
+      } catch (submitError) {
+        setError(errorMessage(submitError));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (resetMethod === 'email') {
+      if (!resetIdentifier.trim()) {
+        setError('Enter your username or email address.');
+        return;
+      }
+      setBusy(true);
+      setResetSent(false);
+      try {
+        await api('/auth/password-reset/request', {
+          method: 'POST',
+          body: { identifier: resetIdentifier },
+        });
+        setResetSent(true);
+      } catch (submitError) {
+        setError(errorMessage(submitError));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
+    if (resetMethod === 'code') {
       if (!username.trim() || !recoveryCode.trim()) {
         setError('Fill in your username and recovery code.');
         return;
@@ -79,6 +150,7 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
       }
       return;
     }
+
     if (tab === 'signup' && !displayName.trim()) {
       setError('Add a display name so friends know who you are.');
       return;
@@ -94,7 +166,7 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
       } else {
         await api('/auth/register', {
           method: 'POST',
-          body: { username, displayName, password, avatarSeed },
+          body: { username, displayName, email, password, avatarSeed },
         });
       }
       await onAuthed();
@@ -117,6 +189,23 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
       setBusy(false);
     }
   };
+
+  const heading = resetToken
+    ? 'Choose a new password'
+    : resetMethod
+      ? 'Reset your password'
+      : tab === 'signin'
+        ? 'Welcome back'
+        : 'Make yourself at home';
+  const subtitle = resetToken
+    ? 'Enter a new password for your account. You will be signed in after you save it.'
+    : resetMethod === 'email'
+      ? 'Enter your username or email and we will send you a reset link.'
+      : resetMethod === 'code'
+        ? 'Enter your recovery code to set a new password.'
+        : tab === 'signin'
+          ? 'Sign in to pick up your watchlist where you left off.'
+          : 'Create an account for your own list, favorites and alerts.';
 
   return (
     <div className="auth-shell">
@@ -199,19 +288,11 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
                 </>
               )}
             </span>
-            <h2>
-              {recovery ? 'Reset your password' : tab === 'signin' ? 'Welcome back' : 'Make yourself at home'}
-            </h2>
-            <p>
-              {recovery
-                ? 'Enter your recovery code to set a new password.'
-                : tab === 'signin'
-                  ? 'Sign in to pick up your watchlist where you left off.'
-                  : 'Create an account for your own list, favorites and alerts.'}
-            </p>
+            <h2>{heading}</h2>
+            <p>{subtitle}</p>
           </div>
 
-          {!recovery && (
+          {!resetToken && !resetMethod && (
             <div className="auth-tabs" role="tablist" aria-label="Account options">
               <button
                 type="button"
@@ -234,50 +315,92 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
             </div>
           )}
 
+          {!resetToken && resetMethod && meta.emailResetAvailable && (
+            <div className="auth-tabs" role="tablist" aria-label="Reset options">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={resetMethod === 'email'}
+                className={resetMethod === 'email' ? 'is-active' : ''}
+                onClick={() => chooseResetMethod('email')}
+                disabled={busy}
+              >
+                Email link
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={resetMethod === 'code'}
+                className={resetMethod === 'code' ? 'is-active' : ''}
+                onClick={() => chooseResetMethod('code')}
+                disabled={busy}
+              >
+                Recovery code
+              </button>
+            </div>
+          )}
+
           <form className="auth-form" onSubmit={handleSubmit} noValidate>
-            {tab === 'signup' && (
-              <div className="avatar-picker-block">
-                <span className="field-label">Pick your profile picture</span>
-                <AvatarPicker
-                  name={displayName.trim() || 'You'}
-                  value={avatarSeed}
-                  onChange={setAvatarSeed}
-                  disabled={busy}
-                />
-              </div>
+            {resetToken && (
+              <label className="field">
+                <span className="field-label">New password</span>
+                <div className="password-wrap">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                    placeholder="At least 8 characters"
+                    autoComplete="new-password"
+                    maxLength={72}
+                    disabled={busy}
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle"
+                    onClick={() => setShowPassword((value) => !value)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                  </button>
+                </div>
+              </label>
             )}
 
-            {tab === 'signup' && (
+            {!resetToken && resetMethod === 'email' && (
               <label className="field">
-                <span className="field-label">Display name</span>
+                <span className="field-label">Username or email</span>
                 <input
                   type="text"
-                  value={displayName}
-                  onChange={(event) => setDisplayName(event.target.value)}
-                  placeholder="What should we call you?"
-                  autoComplete="name"
-                  maxLength={40}
+                  value={resetIdentifier}
+                  onChange={(event) => setResetIdentifier(event.target.value)}
+                  placeholder="Your username or you@example.com"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={254}
                   disabled={busy}
                 />
               </label>
             )}
 
-            <label className="field">
-              <span className="field-label">Username</span>
-              <input
-                type="text"
-                value={username}
-                onChange={(event) => setUsername(event.target.value)}
-                placeholder={tab === 'signin' ? 'Your username' : 'letters, numbers, underscores'}
-                autoComplete="username"
-                autoCapitalize="none"
-                spellCheck={false}
-                maxLength={20}
-                disabled={busy}
-              />
-            </label>
+            {!resetToken && resetMethod === 'code' && (
+              <label className="field">
+                <span className="field-label">Username</span>
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                  placeholder="Your username"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={20}
+                  disabled={busy}
+                />
+              </label>
+            )}
 
-            {recovery ? (
+            {!resetToken && resetMethod === 'code' && (
               <>
                 <label className="field">
                   <span className="field-label">Recovery code</span>
@@ -316,42 +439,108 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
                   </div>
                 </label>
               </>
-            ) : (
-              <label className="field">
-                <span className="field-label">Password</span>
-                <div className="password-wrap">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    value={password}
-                    onChange={(event) => setPassword(event.target.value)}
-                    placeholder={tab === 'signin' ? 'Your password' : 'At least 8 characters'}
-                    autoComplete={tab === 'signin' ? 'current-password' : 'new-password'}
-                    maxLength={72}
-                    disabled={busy}
-                  />
-                  <button
-                    type="button"
-                    className="password-toggle"
-                    onClick={() => setShowPassword((value) => !value)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-                  </button>
-                </div>
-              </label>
             )}
 
-            {!recovery && tab === 'signin' && (
+            {!resetToken && !resetMethod && (
+              <>
+                {tab === 'signup' && (
+                  <div className="avatar-picker-block">
+                    <span className="field-label">Pick your profile picture</span>
+                    <AvatarPicker
+                      name={displayName.trim() || 'You'}
+                      value={avatarSeed}
+                      onChange={setAvatarSeed}
+                      disabled={busy}
+                    />
+                  </div>
+                )}
+
+                {tab === 'signup' && (
+                  <label className="field">
+                    <span className="field-label">Display name</span>
+                    <input
+                      type="text"
+                      value={displayName}
+                      onChange={(event) => setDisplayName(event.target.value)}
+                      placeholder="What should we call you?"
+                      autoComplete="name"
+                      maxLength={40}
+                      disabled={busy}
+                    />
+                  </label>
+                )}
+
+                {tab === 'signup' && (
+                  <label className="field">
+                    <span className="field-label">Email for password resets (optional)</span>
+                    <input
+                      type="email"
+                      value={email}
+                      onChange={(event) => setEmail(event.target.value)}
+                      placeholder="you@example.com"
+                      autoComplete="email"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      maxLength={254}
+                      disabled={busy}
+                    />
+                  </label>
+                )}
+
+                <label className="field">
+                  <span className="field-label">Username</span>
+                  <input
+                    type="text"
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                    placeholder={tab === 'signin' ? 'Your username' : 'letters, numbers, underscores'}
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    maxLength={20}
+                    disabled={busy}
+                  />
+                </label>
+
+                <label className="field">
+                  <span className="field-label">Password</span>
+                  <div className="password-wrap">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(event) => setPassword(event.target.value)}
+                      placeholder={tab === 'signin' ? 'Your password' : 'At least 8 characters'}
+                      autoComplete={tab === 'signin' ? 'current-password' : 'new-password'}
+                      maxLength={72}
+                      disabled={busy}
+                    />
+                    <button
+                      type="button"
+                      className="password-toggle"
+                      onClick={() => setShowPassword((value) => !value)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                    </button>
+                  </div>
+                </label>
+              </>
+            )}
+
+            {!resetToken && resetMethod === 'email' && resetSent && (
+              <p className="form-notice" role="status">
+                {RESET_SENT_MESSAGE}
+              </p>
+            )}
+
+            {!resetToken && !resetMethod && tab === 'signin' && (
               <button
                 type="button"
                 className="auth-link"
-                onClick={() => {
-                  if (busy) return;
-                  setRecovery(true);
-                  setError('');
-                }}
+                onClick={() => chooseResetMethod(meta.emailResetAvailable ? 'email' : 'code')}
+                disabled={busy}
               >
-                Forgot password? Use a recovery code
+                Forgot password?
               </button>
             )}
 
@@ -365,13 +554,27 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
               {busy ? <LoaderCircle size={18} className="spin" /> : null}
               {busy
                 ? 'One moment…'
-                : recovery
+                : resetToken
                   ? 'Set new password'
-                  : tab === 'signin'
-                    ? 'Sign in'
-                    : 'Create my account'}
+                  : resetMethod === 'email'
+                    ? 'Send reset link'
+                    : resetMethod === 'code'
+                      ? 'Set new password'
+                      : tab === 'signin'
+                        ? 'Sign in'
+                        : 'Create my account'}
             </button>
-            {recovery && (
+            {resetToken && (
+              <button
+                type="button"
+                className="auth-link auth-link-center"
+                onClick={leaveResetLink}
+                disabled={busy}
+              >
+                Back to sign in
+              </button>
+            )}
+            {!resetToken && resetMethod && (
               <button
                 type="button"
                 className="auth-link auth-link-center"
@@ -383,7 +586,7 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
             )}
           </form>
 
-          {meta.demoAvailable && !recovery && (
+          {meta.demoAvailable && !resetToken && !resetMethod && (
             <>
               <div className="or-divider">
                 <span>just looking around?</span>

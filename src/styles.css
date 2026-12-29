@@ -1451,6 +1451,18 @@ select:focus-visible,
   line-height: 1.4;
 }
 
+.form-notice {
+  margin: 0;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
 .btn-auth {
   width: 100%;
   height: 47px;

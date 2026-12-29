@@ -27,7 +27,7 @@ Builds are not code-signed yet. Windows may show a security warning for the inst
 - **Favorites and alerts:** Star favorites, choose alerts for favorites or everyone, and turn sounds or desktop notifications on or off.
 - **Recap and stream streaks:** See a weekly recap, a 60-day hangout log, and recommendations based on stream length and visit history. Each friend has a stream streak: press **Watch** while they are live to count that stream. Watching the same stream again does not add more, and a live stream that ends without Watch resets the streak. You can also reset a streak by hand from the hangout log when you lose it on Twitch.
 - **Personal touches:** Choose from 8 character pictures or 8 color initials, 5 color themes plus System, streamer nicknames, and resizable columns.
-- **Local accounts:** Create an account with a username and password, make a one-time recovery code, and back up or restore your watchlist, favorites and stream streaks.
+- **Local accounts:** Create an account with a username and password. Add an email to reset a forgotten password by link, or make a one-time recovery code. Back up or restore your watchlist, favorites and stream streaks.
 - **Desktop companion:** Minimizing or closing hides the app in the tray while alerts keep working. On Windows, you can start the app when you sign in.
 - **Demo mode:** Try the demo account with 12 sample streamers and live timers. Simulate a stream going live from Settings.
 - **Update check:** Use **Check for updates** in Settings to compare your version with the latest GitHub Release.
@@ -50,7 +50,7 @@ npm run build
 npm run start
 ```
 
-`npm run start` serves the built app from `dist/` at http://localhost:3000. Set `DATA_DIR` to a folder that keeps its files across deploys, such as a mounted data disk.
+`npm run start` serves the built app from `dist/` at http://localhost:3000. Set `PORT` to listen on another port, such as the one your host assigns. Set `DATA_DIR` to a folder that keeps its files across deploys, such as a mounted data disk.
 
 ## Desktop app
 
@@ -89,6 +89,17 @@ TWITCH_CLIENT_SECRET=your_client_secret
 
 With keys set, live status comes from Twitch and updates arrive through Twitch EventSub. Follow import uses the `user:read:follows` Twitch scope.
 
+## Password reset by email
+
+Users can add an email address in Settings or when they create an account. When an email service is set up, **Forgot password?** sends a single-use link that expires after 1 hour. The recovery code still works without email.
+
+Hanging Out sends reset emails through [Resend](https://resend.com). Set `RESEND_API_KEY` and `EMAIL_FROM` to a sender address you verified in Resend:
+
+- **Web app:** Put both lines in `.env` or your host's environment settings.
+- **Installed desktop app:** Put both lines in `config.env` in the user data folder, then restart the app.
+
+Without these lines, the email option is hidden and users reset passwords with a recovery code.
+
 ## Configuration
 
 | Variable | Used by | Purpose |
@@ -96,6 +107,8 @@ With keys set, live status comes from Twitch and updates arrive through Twitch E
 | `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | Web and desktop | Turn on real Twitch data and follow import. Leave empty for demo mode. |
 | `PUBLIC_URL` | Web | Public address of the web app, such as `https://your-app.example.com`. Sets the Twitch callback to `<PUBLIC_URL>/api/twitch/import/callback`. The desktop app ignores this value. |
 | `COOKIE_SECURE` | Web | Set to `true` when the web app is served over HTTPS. |
+| `RESEND_API_KEY`, `EMAIL_FROM` | Web and desktop | Turn on password reset emails through Resend. `EMAIL_FROM` is the sender address, such as `Hanging Out <you@example.com>`. Leave both empty to use recovery codes only. |
+| `EMAIL_API_URL` | Web and desktop | Optional. Use a Resend-compatible email endpoint instead of `https://api.resend.com/emails`. |
 | `TRUST_PROXY` | Web | Set to the number of reverse proxies, such as `1`, only when a proxy you control adds `X-Forwarded-For`. |
 | `DATA_DIR` | Web | Folder for the JSON database. Defaults to `./data`, which stores `data/app.json`. |
 | `UPDATE_FEED_URL` | Web and desktop | Override the update feed. By default, the app checks this repository's latest GitHub Release. |

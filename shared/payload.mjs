@@ -49,6 +49,7 @@ export function publicUser(user) {
     id: user.id,
     username: user.username,
     displayName: user.displayName,
+    email: user.email || null,
     avatarSeed: user.avatarSeed ?? 0,
     avatarUrl: user.avatarUrl,
     alertMode: user.alertMode || 'favorites',

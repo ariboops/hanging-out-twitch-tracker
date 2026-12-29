@@ -98,6 +98,7 @@ export function SettingsModal({
   pushToast,
 }: SettingsModalProps) {
   const [displayName, setDisplayName] = useState(user.displayName);
+  const [email, setEmail] = useState(user.email ?? '');
   const [avatarSeed, setAvatarSeed] = useState(user.avatarSeed);
   const [alertMode, setAlertMode] = useState<AlertMode>(user.alertMode);
   const [soundEnabled, setSoundEnabled] = useState(user.soundEnabled);
@@ -124,6 +125,7 @@ export function SettingsModal({
   useEffect(() => {
     if (!open) return;
     setDisplayName(user.displayName);
+    setEmail(user.email ?? '');
     setAvatarSeed(user.avatarSeed);
     setAlertMode(user.alertMode);
     setSoundEnabled(user.soundEnabled);
@@ -190,6 +192,7 @@ export function SettingsModal({
         method: 'PATCH',
         body: {
           displayName: cleanName,
+          email: email.trim(),
           avatarSeed,
           alertMode,
           soundEnabled,
@@ -465,6 +468,21 @@ export function SettingsModal({
                   maxLength={40}
                   disabled={busy}
                 />
+              </label>
+              <label className="field">
+                <span className="field-label">Email (optional)</span>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  placeholder="you@example.com"
+                  autoComplete="email"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  maxLength={254}
+                  disabled={busy}
+                />
+                <span className="settings-footnote">Used for password reset links. Leave it empty to turn email reset off.</span>
               </label>
               <div>
                 <span className="field-label">Profile picture</span>
@@ -827,7 +845,7 @@ export function SettingsModal({
             <KeyRound size={17} /> Recovery code
           </h3>
           <p className="settings-copy">
-            Make a one-time code now. If you forget your password, enter it on the sign-in screen to set a new one.
+            Make a one-time code now. If you forget your password, or cannot get email, enter it on the sign-in screen to set a new one.
           </p>
           {recoveryCode ? (
             <div className="recovery-code-box">

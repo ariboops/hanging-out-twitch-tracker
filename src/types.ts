@@ -12,6 +12,7 @@ export interface User {
   id: string;
   username: string;
   displayName: string;
+  email: string | null;
   avatarSeed: number;
   avatarUrl: string;
   alertMode: AlertMode;
@@ -111,6 +112,7 @@ export interface Meta {
   twitchConfigured: boolean;
   demoAvailable: boolean;
   desktop: boolean;
+  emailResetAvailable: boolean;
   callbackUrl: string;
   configFile?: string | null;
 }
