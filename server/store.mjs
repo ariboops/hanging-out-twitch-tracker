@@ -230,10 +230,10 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 const DEMO_MIA = [
-  { login: 'lunarae', favorite: true, visitedAgo: 2 * DAY },
+  { login: 'lunarae', favorite: true, visitedAgo: 2 * DAY, streamStreak: { current: 2, best: 2 } },
   { login: 'mossy_mic', favorite: true, visitedAgo: 12 * DAY },
-  { login: 'pixelpilot', favorite: false, visitedAgo: 6 * HOUR },
-  { login: 'kettlenerd', favorite: false, visitedAgo: null },
+  { login: 'pixelpilot', favorite: false, visitedAgo: 6 * HOUR, streamStreak: { current: 3, best: 5 } },
+  { login: 'kettlenerd', favorite: false, visitedAgo: null, streamStreak: { current: 2, best: 4 } },
   { login: 'novacraft', favorite: false, visitedAgo: 8 * DAY },
   { login: 'sproutshy', favorite: false, visitedAgo: 1 * DAY },
   { login: 'bytebaker', favorite: false, visitedAgo: 20 * DAY },
@@ -266,12 +266,23 @@ const DEMO_ALEX_HANGOUTS = [
 ];
 
 function watchlistFrom(defs, now) {
-  return defs.map((def, index) => ({
-    login: def.login,
-    favorite: Boolean(def.favorite),
-    addedAt: new Date(now - (defs.length - index) * DAY - 3 * HOUR).toISOString(),
-    lastVisitedAt: def.visitedAgo == null ? null : new Date(now - def.visitedAgo).toISOString(),
-  }));
+  return defs.map((def, index) => {
+    const item = {
+      login: def.login,
+      favorite: Boolean(def.favorite),
+      addedAt: new Date(now - (defs.length - index) * DAY - 3 * HOUR).toISOString(),
+      lastVisitedAt: def.visitedAgo == null ? null : new Date(now - def.visitedAgo).toISOString(),
+    };
+    if (def.streamStreak) {
+      item.streamStreak = {
+        current: def.streamStreak.current,
+        best: def.streamStreak.best,
+        // An earlier stream, so a current live stream that ends without Watch resets the demo streak.
+        lastStreamAt: new Date(now - 2 * DAY).toISOString(),
+      };
+    }
+    return item;
+  });
 }
 
 function historyFrom(defs, hangouts, now) {

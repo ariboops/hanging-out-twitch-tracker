@@ -653,6 +653,30 @@ export default function App() {
     [handleActionError, pushToast, undoAction],
   );
 
+  const handleResetStreak = useCallback(
+    async (login: string) => {
+      lastMutationRef.current = Date.now();
+      try {
+        const response = await api<StreamerResult>(`/watchlist/${encodeURIComponent(login)}/streak/reset`, {
+          method: 'POST',
+        });
+        setStreamers((previous) =>
+          previous.map((streamer) => (streamer.login === login ? response.streamer : streamer)),
+        );
+        lastMutationRef.current = Date.now();
+        setUndo(response.undo);
+        pushToast(
+          `Streak for ${streamerName(response.streamer)} reset to 0.`,
+          'info',
+          response.undo ? undoAction() : undefined,
+        );
+      } catch (error) {
+        handleActionError(error);
+      }
+    },
+    [handleActionError, pushToast, undoAction],
+  );
+
   const handleToggleFavorite = useCallback(
     async (login: string, favorite: boolean) => {
       lastMutationRef.current = Date.now();
@@ -931,6 +955,7 @@ export default function App() {
             weeklyRecap={weeklyRecap}
             onWatch={handleWatch}
             onJump={handleJumpToStreamer}
+            onResetStreak={handleResetStreak}
           />
           {!narrowRail && (
             <span id="side-resize-help" className="sr-only">

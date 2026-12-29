@@ -42,6 +42,8 @@ export interface Streamer {
   favorite: boolean;
   addedAt: string;
   lastVisitedAt: string | null;
+  streamStreak: number;
+  streamStreakBest: number;
 }
 
 export interface Hangout {
@@ -58,7 +60,6 @@ export interface WeeklyRecap {
   friendsVisited: number;
   topFriend?: string | null;
   newFriend?: string | null;
-  streakDays?: number;
   range?: RecapRange;
   startsAt?: string;
 }

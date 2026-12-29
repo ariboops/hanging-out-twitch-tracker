@@ -12,6 +12,7 @@ import {
   ArrowUp,
   Check,
   Eye,
+  Flame,
   Pencil,
   RefreshCw,
   Search,
@@ -876,6 +877,18 @@ function StreamerRow({
           formatRelative(streamer.lastVisitedAt, now)
         ) : (
           <span className="visited-never">Never</span>
+        )}
+        {streamer.streamStreak >= 1 && (
+          <span
+            className="visit-streak"
+            aria-label={`${streamer.streamStreak}-stream watch streak`}
+            title={`Watched ${streamer.streamStreak} live ${streamer.streamStreak === 1 ? 'stream' : 'streams'} in a row${
+              streamer.streamStreakBest > streamer.streamStreak ? ` · best ${streamer.streamStreakBest}` : ''
+            }`}
+          >
+            <Flame size={11} aria-hidden="true" />
+            <span>{streamer.streamStreak}</span>
+          </span>
         )}
       </div>
 

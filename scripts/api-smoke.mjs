@@ -57,6 +57,16 @@ const initial = res.data;
 check('demo watchlist has 12 streamers', res.status === 200 && initial.streamers.length === 12, `got ${initial.streamers?.length}`);
 check('demo watchlist has 5 live streamers', initial.streamers.filter((streamer) => streamer.isLive).length === 5);
 check('demo streamers include average length and visit history', initial.streamers.every((streamer) => streamer.avgSeconds > 0) && initial.streamers.some((streamer) => streamer.lastVisitedAt === null));
+check(
+  'demo streamers include seeded stream streaks',
+  initial.streamers.every((streamer) => Number.isInteger(streamer.streamStreak) && Number.isInteger(streamer.streamStreakBest)) &&
+    initial.streamers.find((streamer) => streamer.login === 'pixelpilot')?.streamStreak === 3 &&
+    initial.streamers.find((streamer) => streamer.login === 'pixelpilot')?.streamStreakBest === 5 &&
+    initial.streamers.find((streamer) => streamer.login === 'lunarae')?.streamStreak === 2 &&
+    initial.streamers.find((streamer) => streamer.login === 'kettlenerd')?.streamStreak === 2 &&
+    initial.streamers.find((streamer) => streamer.login === 'mossy_mic')?.streamStreak === 0,
+  JSON.stringify(initial.streamers.filter((streamer) => streamer.streamStreak > 0).map((streamer) => [streamer.login, streamer.streamStreak, streamer.streamStreakBest])),
+);
 check('payload carries signed-in user', initial.user.displayName === 'Mia Chen');
 check(
   'demo starts with the seeded weekly recap',
@@ -68,6 +78,11 @@ const before = initial.streamers.find((streamer) => streamer.login === 'lunarae'
 res = await demo.call('/watchlist/lunarae/watch', { method: 'POST' });
 check('watch returns exact copyable statement', res.data.statement === 'currently hanging out at https://twitch.tv/lunarae', res.data.statement);
 check('watch marks the streamer visited', Boolean(res.data.streamer.lastVisitedAt) && res.data.streamer.lastVisitedAt !== before.lastVisitedAt);
+check(
+  'watching a live streamer counts that live stream',
+  res.data.streamer.streamStreak === 3 && res.data.streamer.streamStreakBest === 3,
+  JSON.stringify({ streak: res.data.streamer.streamStreak, best: res.data.streamer.streamStreakBest }),
+);
 const firstHangoutStart = res.data.hangout.startedAt;
 check('watch starts a hangout', res.data.hangout.login === 'lunarae' && Boolean(firstHangoutStart));
 check(
@@ -81,6 +96,11 @@ res = await demo.call('/watchlist/lunarae/watch', { method: 'POST' });
 check('watching the same streamer keeps the timer start', res.data.hangout.startedAt === firstHangoutStart);
 check('watching again refreshes last visit', res.data.streamer.lastVisitedAt !== before.lastVisitedAt);
 check(
+  'watching the same live stream again does not add another stream',
+  res.data.streamer.streamStreak === 3,
+  String(res.data.streamer.streamStreak),
+);
+check(
   'watching the same streamer again does not add another hangout',
   res.data.weeklyRecap?.hangouts === 4 && res.data.weeklyRecap?.friendsVisited === 5,
   JSON.stringify(res.data.weeklyRecap),
@@ -93,11 +113,21 @@ check(
   res.data.weeklyRecap?.hangouts === 5 && res.data.weeklyRecap?.friendsVisited === 5,
   JSON.stringify(res.data.weeklyRecap),
 );
+check(
+  'watching another live friend extends their streak and keeps the best',
+  res.data.streamer.streamStreak === 4 && res.data.streamer.streamStreakBest === 5,
+  JSON.stringify({ streak: res.data.streamer.streamStreak, best: res.data.streamer.streamStreakBest }),
+);
 
 const beforeMossy = (await demo.call('/watchlist')).data.streamers.find((streamer) => streamer.login === 'mossy_mic');
 await wait(20);
 res = await demo.call('/watchlist/mossy_mic/visit', { method: 'POST' });
 check('mark visited updates last visited', res.data.streamer.lastVisitedAt !== beforeMossy.lastVisitedAt);
+check(
+  'marking a live friend visited does not count a stream',
+  res.data.streamer.streamStreak === 0,
+  String(res.data.streamer.streamStreak),
+);
 check(
   'marking a friend visited updates the weekly recap',
   res.data.weeklyRecap?.hangouts === 5 && res.data.weeklyRecap?.friendsVisited === 6,
@@ -170,7 +200,6 @@ check(
   res.status === 200 &&
     typeof res.data.wrap?.topFriend === 'string' &&
     typeof res.data.wrap?.newFriend === 'string' &&
-    Number.isInteger(res.data.wrap?.streakDays) &&
     res.data.wrap?.range === 'rolling' &&
     Array.isArray(res.data.events) &&
     res.data.events.length > 0 &&
@@ -453,6 +482,68 @@ res = await bad.call('/watchlist');
 check('signed-out watchlist is rejected', res.status === 401);
 res = await bad.call('/auth/register', { method: 'POST', body: { username: 'x', displayName: '', password: 'short' } });
 check('invalid registration is rejected', res.status === 400);
+
+// Stream streaks: a live stream that ends without Watch resets the friend's streak.
+res = await demo.call('/watchlist');
+check(
+  'watched live streams stay counted while the stream is live',
+  res.data.streamers.find((streamer) => streamer.login === 'pixelpilot')?.streamStreak === 4 &&
+    res.data.streamers.find((streamer) => streamer.login === 'lunarae')?.streamStreak === 3,
+  JSON.stringify(res.data.streamers.filter((streamer) => streamer.streamStreak > 0).map((streamer) => [streamer.login, streamer.streamStreak])),
+);
+for (let step = 0; step < 16; step += 1) {
+  res = await demo.call('/demo/toggle-live', { method: 'POST' });
+  if (!res.data.toggled) break;
+}
+check(
+  'a live stream that ends without Watch resets the streak and keeps the best',
+  res.status === 200 &&
+    res.data.streamers.every((streamer) => !streamer.isLive) &&
+    res.data.streamers.find((streamer) => streamer.login === 'kettlenerd')?.streamStreak === 0 &&
+    res.data.streamers.find((streamer) => streamer.login === 'kettlenerd')?.streamStreakBest === 4,
+  JSON.stringify(res.data.streamers.find((streamer) => streamer.login === 'kettlenerd')),
+);
+res = await demo.call('/watchlist');
+check(
+  'watched live streams stay counted after they end',
+  res.data.streamers.find((streamer) => streamer.login === 'pixelpilot')?.streamStreak === 4 &&
+    res.data.streamers.find((streamer) => streamer.login === 'pixelpilot')?.streamStreakBest === 5 &&
+    res.data.streamers.find((streamer) => streamer.login === 'lunarae')?.streamStreak === 3 &&
+    res.data.streamers.find((streamer) => streamer.login === 'mossy_mic')?.streamStreak === 0,
+  JSON.stringify(res.data.streamers.filter((streamer) => streamer.streamStreak > 0).map((streamer) => [streamer.login, streamer.streamStreak])),
+);
+
+// A stream streak can be reset by hand when the streak was lost on Twitch.
+res = await demo.call('/watchlist/pixelpilot/streak/reset', { method: 'POST' });
+check(
+  'a stream streak can be reset by hand while the best run stays',
+  res.status === 200 &&
+    res.data.streamer.streamStreak === 0 &&
+    res.data.streamer.streamStreakBest === 5 &&
+    res.data.undo?.label === 'Reset streak for Pixel Pilot',
+  JSON.stringify({ streamer: res.data.streamer, undo: res.data.undo }),
+);
+res = await demo.call('/undo', { method: 'POST' });
+const restoredPixel = res.data.streamers?.find((streamer) => streamer.login === 'pixelpilot');
+check(
+  'undoing a streak reset restores the streak',
+  res.status === 200 &&
+    res.data.undoneLabel === 'Reset streak for Pixel Pilot' &&
+    restoredPixel?.streamStreak === 4 &&
+    restoredPixel?.streamStreakBest === 5,
+  JSON.stringify({ undone: res.data.undoneLabel, pixelpilot: restoredPixel }),
+);
+res = await demo.call('/watchlist/pixelpilot/streak/reset', { method: 'POST' });
+check('a streak reset can be applied again', res.status === 200 && res.data.streamer.streamStreak === 0);
+res = await demo.call('/watchlist');
+check(
+  'the reset streak stays at 0 with its best run',
+  res.data.streamers.find((streamer) => streamer.login === 'pixelpilot')?.streamStreak === 0 &&
+    res.data.streamers.find((streamer) => streamer.login === 'pixelpilot')?.streamStreakBest === 5,
+  JSON.stringify(res.data.streamers.find((streamer) => streamer.login === 'pixelpilot')),
+);
+res = await demo.call('/watchlist/nobody/streak/reset', { method: 'POST' });
+check('resetting a streak for an unknown streamer returns 404', res.status === 404);
 
 console.log(failures === 0 ? '\nAll API checks passed.' : `\n${failures} API check(s) failed.`);
 process.exit(failures === 0 ? 0 : 1);

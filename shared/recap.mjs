@@ -6,7 +6,6 @@ export const HISTORY_RETENTION_DAYS = 60;
 export const HISTORY_RETENTION_MS = HISTORY_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 export const HISTORY_LIMIT = 1000;
 export const RECAP_RANGES = ['rolling', 'calendar'];
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function normalizeRecapRange(value) {
   return value === 'calendar' ? 'calendar' : 'rolling';
@@ -47,7 +46,7 @@ export function summarizeHistory(history, now = Date.now(), range = 'rolling') {
   return recap;
 }
 
-/** Weekly details: top friend, a friend first visited in the window, and the current daily streak. */
+/** Weekly details: top friend and a friend first visited in the window. */
 export function weeklyWrap(history, now = Date.now(), { range = 'rolling' } = {}) {
   const normalizedRange = normalizeRecapRange(range);
   const cutoff = recapWindowStart(now, normalizedRange);
@@ -56,7 +55,6 @@ export function weeklyWrap(history, now = Date.now(), { range = 'rolling' } = {}
     friendsVisited: 0,
     topFriend: null,
     newFriend: null,
-    streakDays: 0,
     range: normalizedRange,
     startsAt: new Date(cutoff).toISOString(),
   };
@@ -64,11 +62,9 @@ export function weeklyWrap(history, now = Date.now(), { range = 'rolling' } = {}
   const friends = new Set();
   const visitCounts = new Map();
   const firstVisit = new Map();
-  const activeDays = new Set();
   for (const entry of history) {
     const event = readEvent(entry, now);
     if (!event) continue;
-    activeDays.add(event.iso.slice(0, 10));
     if (event.type === 'visit') {
       const previous = firstVisit.get(event.login);
       if (previous === undefined || event.at < previous) firstVisit.set(event.login, event.at);
@@ -99,17 +95,6 @@ export function weeklyWrap(history, now = Date.now(), { range = 'rolling' } = {}
     }
   }
   wrap.newFriend = newest?.login ?? null;
-
-  // Streak: count back from today (UTC), or from yesterday when today has no events yet.
-  const today = new Date(now);
-  let cursor = Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate());
-  if (!activeDays.has(new Date(cursor).toISOString().slice(0, 10))) cursor -= DAY_MS;
-  let streak = 0;
-  while (activeDays.has(new Date(cursor).toISOString().slice(0, 10))) {
-    streak += 1;
-    cursor -= DAY_MS;
-  }
-  wrap.streakDays = streak;
   return wrap;
 }
 

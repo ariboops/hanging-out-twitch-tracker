@@ -911,13 +911,12 @@ try {
   const historyPayload = await readJson(response);
   const wrap = historyPayload.wrap;
   check(
-    'history endpoint returns the weekly wrap with top friend, new friend and streak',
+    'history endpoint returns the weekly wrap with top friend and new friend',
     response.status === 200 &&
       wrap?.hangouts === 1 &&
       wrap?.friendsVisited === 2 &&
       wrap?.topFriend === 'cozy_one' &&
       wrap?.newFriend === 'cozy_one' &&
-      wrap?.streakDays >= 1 &&
       wrap?.range === 'rolling' &&
       typeof wrap?.startsAt === 'string',
     JSON.stringify(wrap),

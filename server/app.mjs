@@ -18,6 +18,7 @@ import {
   RECAP_RANGES,
   weeklyWrap,
 } from '../shared/recap.mjs';
+import { missLiveStream, normalizeStreamStreak, resetStreamStreak, watchLiveStream } from '../shared/streaks.mjs';
 import { checkForUpdate, readBakedUpdateFeed, resolveUpdateFeedUrl } from './update.mjs';
 import { createEventSubClient } from './eventsub.mjs';
 import {
@@ -236,6 +237,7 @@ function foldLiveStart(channel, startedAt) {
 /**
  * Apply one Twitch stream snapshot to a cached channel.
  * liveChanged is true only when the channel flips live/offline or gets a new start time.
+ * endedStartedAt is the start time of a live stream that just ended or was replaced.
  */
 function applyStreamSnapshot(channel, stream, nowMs) {
   if (stream) {
@@ -253,9 +255,11 @@ function applyStreamSnapshot(channel, stream, nowMs) {
       changed: true,
       liveChanged: !wasLive || previousStartedAt !== channel.liveStartedAt,
       startTouched,
+      endedStartedAt: wasLive && previousStartedAt && previousStartedAt !== channel.liveStartedAt ? previousStartedAt : null,
     };
   }
   if (channel.isLive) {
+    const endedStartedAt = typeof channel.liveStartedAt === 'string' && channel.liveStartedAt ? channel.liveStartedAt : null;
     const started = Date.parse(channel.liveStartedAt || '');
     const durationSeconds = Math.round((nowMs - started) / 1000);
     if (Number.isFinite(durationSeconds) && durationSeconds >= 60 && durationSeconds <= 48 * 3600) {
@@ -269,9 +273,9 @@ function applyStreamSnapshot(channel, stream, nowMs) {
     channel.liveTitle = null;
     channel.gameName = null;
     channel.viewerCount = 0;
-    return { changed: true, liveChanged: true, startTouched: false };
+    return { changed: true, liveChanged: true, startTouched: false, endedStartedAt };
   }
-  return { changed: false, liveChanged: false, startTouched: false };
+  return { changed: false, liveChanged: false, startTouched: false, endedStartedAt: null };
 }
 
 /** Build API routes. Frontend and error middleware are attached in startServer(). */
@@ -370,6 +374,24 @@ function buildApi(app, store, runtime) {
     return user.watchlist.find((item) => item.login === login);
   }
 
+  /** Reset a friend's stream streak when a live stream ends and the user did not press Watch during it. */
+  function noteStreamEnded(login, endedStartedAt) {
+    if (!endedStartedAt) return false;
+    let changed = false;
+    for (const user of db().users) {
+      for (const item of user.watchlist) {
+        if (item.login !== login) continue;
+        const before = normalizeStreamStreak(item.streamStreak);
+        const after = missLiveStream(before, endedStartedAt);
+        if (after.current !== before.current) {
+          item.streamStreak = after;
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
   function noteHistory(user, type, login, atMs) {
     user.history = appendHistory(user.history, { type, login, at: new Date(atMs).toISOString() }, atMs);
   }
@@ -457,7 +479,8 @@ function buildApi(app, store, runtime) {
     channel.isDemo = false;
     if (liveStream !== undefined) {
       const nowMs = syncedAt ? Date.parse(syncedAt) : Date.now();
-      applyStreamSnapshot(channel, liveStream, Number.isFinite(nowMs) ? nowMs : Date.now());
+      const result = applyStreamSnapshot(channel, liveStream, Number.isFinite(nowMs) ? nowMs : Date.now());
+      if (result.endedStartedAt) noteStreamEnded(channel.login, result.endedStartedAt);
     }
     if (syncedAt) channel.lastSyncedAt = syncedAt;
     return channel;
@@ -488,15 +511,17 @@ function buildApi(app, store, runtime) {
       const nowMs = Date.now();
       let changed = false;
       let liveChanged = false;
+      let streaksChanged = false;
       for (const channel of realChannels) {
         const result = applyStreamSnapshot(channel, streamMap.get(channel.login) || null, nowMs);
         if (result.changed) changed = true;
         if (result.liveChanged) liveChanged = true;
+        if (result.endedStartedAt && noteStreamEnded(channel.login, result.endedStartedAt)) streaksChanged = true;
         channel.lastSyncedAt = new Date(nowMs).toISOString();
       }
       runtime.lastTwitchSyncAt = nowMs;
       runtime.twitchSyncError = null;
-      if (changed) store.save();
+      if (changed || streaksChanged) store.save();
       // Push only real live transitions. Repeated refreshes stay quiet, so clients do not loop.
       if (liveChanged) runtime.broadcastLiveChanged?.();
     })();
@@ -1174,6 +1199,9 @@ function buildApi(app, store, runtime) {
         noteHistory(user, 'hangout', login, nowMs);
       }
       noteHistory(user, 'visit', login, nowMs);
+      if (channel.isLive) {
+        item.streamStreak = watchLiveStream(item.streamStreak, channel.liveStartedAt || nowIso);
+      }
       store.save();
       res.json({
         ...streamerActionResponse(user, channel, item, nowMs),
@@ -1198,6 +1226,22 @@ function buildApi(app, store, runtime) {
       noteHistory(user, 'visit', login, nowMs);
       store.save();
       res.json(streamerActionResponse(user, channel, item, nowMs));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/watchlist/:login/streak/reset', requireAuth, (req, res, next) => {
+    try {
+      const login = String(req.params.login || '').toLowerCase();
+      const user = req.user;
+      const item = findItem(user, login);
+      const channel = db().channels[login];
+      if (!item || !channel) throw httpError(404, 'That streamer is not on your watchlist.');
+      rememberUndo(user, `Reset streak for ${watchItemLabel(item, channel)}`);
+      item.streamStreak = resetStreamStreak(item.streamStreak);
+      store.save();
+      res.json({ streamer: serializeStreamer(channel, item), undo: currentUndo(user.id) });
     } catch (error) {
       next(error);
     }
@@ -1342,6 +1386,7 @@ function buildApi(app, store, runtime) {
         toggled = pick.channel;
       } else {
         for (const { channel } of entries) {
+          if (channel.isLive) noteStreamEnded(channel.login, channel.liveStartedAt);
           channel.isLive = false;
           channel.liveStartedAt = null;
           channel.liveTitle = null;

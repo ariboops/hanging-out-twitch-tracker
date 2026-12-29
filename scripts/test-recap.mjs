@@ -16,6 +16,7 @@ import {
   weeklyWrap,
 } from '../shared/recap.mjs';
 import { Store, backfillHistory, createDemoDb, emptyDb } from '../server/store.mjs';
+import { missLiveStream, normalizeStreamStreak, resetStreamStreak, watchLiveStream } from '../shared/streaks.mjs';
 import { getDemoAccountPayload } from './demo-account-fixture.mjs';
 
 let passed = 0;
@@ -184,7 +185,6 @@ check(
 );
 check('weekly wrap picks the most visited friend as top friend', wrap.topFriend === 'zoe', JSON.stringify(wrap));
 check('weekly wrap picks the friend first visited in the window as new friend', wrap.newFriend === 'amy', JSON.stringify(wrap));
-check('weekly wrap counts a consecutive-day streak ending today', wrap.streakDays === 3, String(wrap.streakDays));
 check(
   'weekly wrap reports the rolling range and its start time',
   wrap.range === 'rolling' && wrap.startsAt === at(wrapNow - RECAP_WINDOW_MS),
@@ -200,25 +200,90 @@ const tieWrap = weeklyWrap(
 );
 check('top friend ties break alphabetically', tieWrap.topFriend === 'amy', JSON.stringify(tieWrap));
 
-const yesterdayOnly = weeklyWrap([{ type: 'visit', login: 'amy', at: at(wrapNow - DAY) }], wrapNow);
-check('a streak still counts when the last visit was yesterday', yesterdayOnly.streakDays === 1, String(yesterdayOnly.streakDays));
-const gappedDays = weeklyWrap(
-  [
-    { type: 'visit', login: 'amy', at: at(wrapNow - DAY) },
-    { type: 'visit', login: 'amy', at: at(wrapNow - 3 * DAY) },
-  ],
-  wrapNow,
-);
-check('a gap breaks the streak', gappedDays.streakDays === 1, String(gappedDays.streakDays));
 const emptyWrap = weeklyWrap([], wrapNow);
 check(
   'an empty history gives an empty weekly wrap',
   emptyWrap.hangouts === 0 &&
     emptyWrap.friendsVisited === 0 &&
     emptyWrap.topFriend === null &&
-    emptyWrap.newFriend === null &&
-    emptyWrap.streakDays === 0,
+    emptyWrap.newFriend === null,
   JSON.stringify(emptyWrap),
+);
+
+// ---------- Stream streaks ----------
+const streamA = '2026-12-24T18:00:00.000Z';
+const streamB = '2026-12-25T18:00:00.000Z';
+const streamC = '2026-12-26T18:00:00.000Z';
+const emptyStreak = normalizeStreamStreak(undefined);
+check(
+  'a missing stream streak starts at zero',
+  emptyStreak.current === 0 && emptyStreak.best === 0 && emptyStreak.lastStreamAt === null,
+  JSON.stringify(emptyStreak),
+);
+const firstStream = watchLiveStream(emptyStreak, streamA);
+check(
+  'watching the first live stream starts a 1-stream streak',
+  firstStream.current === 1 && firstStream.best === 1 && firstStream.lastStreamAt === streamA,
+  JSON.stringify(firstStream),
+);
+const sameStream = watchLiveStream(firstStream, streamA);
+check(
+  'watching the same live stream again keeps the streak',
+  sameStream.current === 1 && sameStream.best === 1,
+  JSON.stringify(sameStream),
+);
+const secondStream = watchLiveStream(firstStream, streamB);
+check(
+  'a new live stream extends the streak',
+  secondStream.current === 2 && secondStream.best === 2 && secondStream.lastStreamAt === streamB,
+  JSON.stringify(secondStream),
+);
+const afterMissed = missLiveStream({ current: 3, best: 5, lastStreamAt: streamA }, streamB);
+check(
+  'a stream that ends without Watch resets the streak but keeps the best',
+  afterMissed.current === 0 && afterMissed.best === 5 && afterMissed.lastStreamAt === streamB,
+  JSON.stringify(afterMissed),
+);
+const afterWatched = missLiveStream({ current: 3, best: 5, lastStreamAt: streamB }, streamB);
+check(
+  'a stream you watched does not reset the streak when it ends',
+  afterWatched.current === 3 && afterWatched.best === 5,
+  JSON.stringify(afterWatched),
+);
+const restarted = watchLiveStream(afterMissed, streamC);
+check(
+  'watching a later stream after a missed one starts again at 1 and keeps the best',
+  restarted.current === 1 && restarted.best === 5 && restarted.lastStreamAt === streamC,
+  JSON.stringify(restarted),
+);
+check(
+  'an ended stream does not change a zero streak',
+  missLiveStream(emptyStreak, streamB).current === 0 && missLiveStream(emptyStreak, streamB).best === 0,
+);
+check(
+  'a streak without a valid stream time is rejected',
+  normalizeStreamStreak({ current: 2, best: 4, lastStreamAt: 'not-a-date' }).current === 0 &&
+    normalizeStreamStreak({ current: 2, best: 4 }).current === 0,
+);
+check(
+  'a missing stream time is ignored when watching',
+  watchLiveStream(firstStream, 'bad').current === 1 && watchLiveStream(firstStream, 'bad').lastStreamAt === streamA,
+);
+const resetStreak = resetStreamStreak({ current: 3, best: 5, lastStreamAt: streamB });
+check(
+  'a reset clears the current streak, keeps the best run and forgets the stream',
+  resetStreak.current === 0 && resetStreak.best === 5 && resetStreak.lastStreamAt === null,
+  JSON.stringify(resetStreak),
+);
+const afterReset = watchLiveStream(resetStreak, streamC);
+check(
+  'watching a live stream after a reset starts again at 1 and keeps the best',
+  afterReset.current === 1 && afterReset.best === 5 && afterReset.lastStreamAt === streamC,
+  JSON.stringify(afterReset),
+);
+check(
+  'a reset of a missing streak gives zeros',
+  resetStreamStreak(undefined).current === 0 && resetStreamStreak(undefined).best === 0,
 );
 
 // Calendar weeks start Monday 00:00 UTC.
@@ -281,13 +346,28 @@ check(
   JSON.stringify(demo.weeklyRecap),
 );
 check(
-  'the demo account wrap includes top friend, new friend and streak fields',
+  'the demo account wrap includes top friend, new friend and range fields',
   typeof demo.weeklyRecap.topFriend === 'string' &&
     typeof demo.weeklyRecap.newFriend === 'string' &&
-    Number.isInteger(demo.weeklyRecap.streakDays) &&
     demo.weeklyRecap.range === 'rolling' &&
     typeof demo.weeklyRecap.startsAt === 'string',
   JSON.stringify(demo.weeklyRecap),
+);
+check(
+  'the demo account starts with seeded stream streaks',
+  demo.streamers.find((streamer) => streamer.login === 'pixelpilot')?.streamStreak === 3 &&
+    demo.streamers.find((streamer) => streamer.login === 'pixelpilot')?.streamStreakBest === 5 &&
+    demo.streamers.find((streamer) => streamer.login === 'lunarae')?.streamStreak === 2 &&
+    demo.streamers.find((streamer) => streamer.login === 'kettlenerd')?.streamStreak === 2 &&
+    demo.streamers.find((streamer) => streamer.login === 'mossy_mic')?.streamStreak === 0 &&
+    demo.streamers.every(
+      (streamer) => Number.isInteger(streamer.streamStreak) && Number.isInteger(streamer.streamStreakBest),
+    ),
+  JSON.stringify(
+    demo.streamers
+      .filter((streamer) => streamer.streamStreak > 0)
+      .map((streamer) => [streamer.login, streamer.streamStreak, streamer.streamStreakBest]),
+  ),
 );
 const demoAccount = createDemoDb(now).users.find((user) => user.id === 'demo-mia');
 const demoHistory = demoAccount?.history;

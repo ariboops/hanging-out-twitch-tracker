@@ -480,6 +480,25 @@ try {
   });
   await waitFor(() => container.querySelectorAll('.streamer-row').length === 12, 'the watchlist rows');
 
+  // ---------- Stream streaks ----------
+  check(
+    'the snapshot card shows the top stream streak and its best run',
+    normalizedText(container.querySelector('.rail-snapshot-card')).includes('Pixel Pilot: 3-stream streak') &&
+      normalizedText(container.querySelector('.rail-snapshot-card')).includes('Best 5') &&
+      container.querySelector('.streak-week') === null,
+    JSON.stringify({ snapshot: normalizedText(container.querySelector('.rail-snapshot-card')) }),
+  );
+  check(
+    'friends watched live show their stream streak badges',
+    normalizedText(container.querySelector('.streamer-row[data-login="pixelpilot"] .visit-streak')) === '3' &&
+      normalizedText(container.querySelector('.streamer-row[data-login="lunarae"] .visit-streak')) === '2' &&
+      container.querySelector('.streamer-row[data-login="mossy_mic"] .visit-streak') === null,
+    JSON.stringify({
+      pixelpilot: normalizedText(container.querySelector('.streamer-row[data-login="pixelpilot"] .visit-streak')),
+      lunarae: normalizedText(container.querySelector('.streamer-row[data-login="lunarae"] .visit-streak')),
+    }),
+  );
+
   // ---------- Adjustable side columns ----------
   const compactLayout = computeSideLayout(1024, {});
   const desktopLayout = computeSideLayout(1440, {});

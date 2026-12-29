@@ -14,7 +14,6 @@ export interface WeeklySummary {
 export interface WeeklyWrap extends WeeklySummary {
   topFriend: string | null;
   newFriend: string | null;
-  streakDays: number;
   range: RecapRange;
   startsAt: string;
 }

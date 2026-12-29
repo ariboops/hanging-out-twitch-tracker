@@ -144,6 +144,14 @@ globalThis.fetch = async (input, init = {}) => {
       weeklyRecap,
     });
   }
+  const resetStreakMatch = url.match(/^\/api\/watchlist\/([^/]+)\/streak\/reset$/);
+  if (resetStreakMatch && method === 'POST') {
+    const login = decodeURIComponent(resetStreakMatch[1]);
+    const target = streamers.find((streamer) => streamer.login === login);
+    if (!target) return jsonResponse(404, { error: 'Streamer not found.' });
+    target.streamStreak = 0;
+    return jsonResponse(200, { streamer: { ...target }, undo: null });
+  }
   return jsonResponse(404, { error: `Unexpected test request: ${method} ${url}` });
 };
 
@@ -245,6 +253,43 @@ try {
       logRows[1].includes('Luna Rae') &&
       logRows[1].includes('Started a hangout'),
     JSON.stringify(logRows),
+  );
+  const streakRowFor = (name) =>
+    [...container.querySelectorAll('.log-streak-list li')].find(
+      (row) => row.querySelector('strong')?.textContent === name,
+    ) ?? null;
+  const streakTextFor = (name) =>
+    (streakRowFor(name)?.querySelector('span')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  const streakNames = [...container.querySelectorAll('.log-streak-list li')].map(
+    (row) => row.querySelector('strong')?.textContent ?? '',
+  );
+  check(
+    'the hangout log lists stream streaks with a reset button',
+    streakNames.join(',') === 'Pixel Pilot,Kettle Nerd,Luna Rae' &&
+      streakTextFor('Pixel Pilot') === '3 streams in a row · best 5' &&
+      streakTextFor('Luna Rae') === '2 streams in a row' &&
+      container.querySelectorAll('.log-streak-reset').length === 3,
+    JSON.stringify({ streakNames, pixel: streakTextFor('Pixel Pilot'), luna: streakTextFor('Luna Rae') }),
+  );
+  await act(async () => {
+    streakRowFor('Pixel Pilot').querySelector('.log-streak-reset').click();
+  });
+  await waitFor(
+    () =>
+      !streakRowFor('Pixel Pilot') &&
+      container.querySelector('.streamer-row[data-login="pixelpilot"] .visit-streak') === null,
+    'the Pixel Pilot stream streak to reset',
+  );
+  check(
+    'Reset sets the stream streak to 0 and removes the row badge',
+    apiCalls.includes('POST /api/watchlist/pixelpilot/streak/reset') &&
+      streakRowFor('Pixel Pilot') === null &&
+      streakRowFor('Kettle Nerd') !== null &&
+      container.querySelector('.streamer-row[data-login="pixelpilot"] .visit-streak') === null,
+    JSON.stringify({
+      calls: apiCalls.filter((call) => call.includes('/streak/reset')),
+      rows: [...container.querySelectorAll('.log-streak-list li')].map((row) => row.querySelector('strong')?.textContent),
+    }),
   );
   await act(async () => {
     container.querySelector('.modal-close').click();

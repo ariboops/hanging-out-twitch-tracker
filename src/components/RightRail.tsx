@@ -35,6 +35,7 @@ interface RightRailProps {
   weeklyRecap: WeeklyRecap;
   onWatch: (login: string) => Promise<void>;
   onJump: (login: string) => void;
+  onResetStreak: (login: string) => Promise<void>;
 }
 
 function RailAvatar({ streamer }: { streamer: Streamer }) {
@@ -157,10 +158,12 @@ function HangoutLogModal({
   open,
   onClose,
   streamers,
+  onResetStreak,
 }: {
   open: boolean;
   onClose: () => void;
   streamers: Streamer[];
+  onResetStreak: (login: string) => Promise<void>;
 }) {
   const [data, setData] = useState<HistoryPayload | null>(null);
   const [loading, setLoading] = useState(false);
@@ -192,6 +195,14 @@ function HangoutLogModal({
   };
   const events = data?.events ?? [];
   const retention = data?.retentionDays ?? HISTORY_RETENTION_DAYS;
+  const streamStreaks = [...streamers]
+    .filter((streamer) => streamer.streamStreak >= 1)
+    .sort(
+      (a, b) =>
+        b.streamStreak - a.streamStreak ||
+        b.streamStreakBest - a.streamStreakBest ||
+        streamerName(a).localeCompare(streamerName(b)),
+    );
 
   return (
     <Modal
@@ -200,6 +211,38 @@ function HangoutLogModal({
       title="Hangout log"
       subtitle={`Hangouts and visits from the last ${retention} days.`}
     >
+      {streamStreaks.length > 0 && (
+        <div className="log-streaks" aria-label="Stream streaks">
+          <h3 className="log-streaks-title">
+            <Flame size={13} aria-hidden="true" /> Stream streaks
+          </h3>
+          <ul className="log-streak-list">
+            {streamStreaks.map((streamer) => (
+              <li key={streamer.login}>
+                <strong>{streamerName(streamer)}</strong>
+                <span>
+                  <Flame size={11} aria-hidden="true" /> {streamer.streamStreak}{' '}
+                  {streamer.streamStreak === 1 ? 'stream' : 'streams'} in a row
+                  {streamer.streamStreakBest > streamer.streamStreak ? ` · best ${streamer.streamStreakBest}` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="log-streak-reset"
+                  onClick={() => void onResetStreak(streamer.login)}
+                  aria-label={`Reset streak for ${streamerName(streamer)}`}
+                  title="Reset this streak to 0. The best streak stays."
+                >
+                  Reset
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="log-streaks-note">
+            Press Watch while a friend is live to count that stream. A stream that ends without Watch resets the streak.
+            Reset sets a streak to 0 by hand and keeps the best run.
+          </p>
+        </div>
+      )}
       {loading ? (
         <p className="log-empty">Opening your log…</p>
       ) : error ? (
@@ -244,6 +287,7 @@ export function RightRail({
   weeklyRecap,
   onWatch,
   onJump,
+  onResetStreak,
 }: RightRailProps) {
   const total = streamers.length;
   const favoriteCount = streamers.filter((streamer) => streamer.favorite).length;
@@ -273,7 +317,15 @@ export function RightRail({
   };
   const topFriend = weeklyRecap.topFriend ? nameFor(weeklyRecap.topFriend) : null;
   const newFriend = weeklyRecap.newFriend ? nameFor(weeklyRecap.newFriend) : null;
-  const streakDays = weeklyRecap.streakDays ?? 0;
+  const topStreak =
+    [...streamers]
+      .filter((streamer) => streamer.streamStreak >= 1)
+      .sort(
+        (a, b) =>
+          b.streamStreak - a.streamStreak ||
+          b.streamStreakBest - a.streamStreakBest ||
+          streamerName(a).localeCompare(streamerName(b)),
+      )[0] ?? null;
   const isCalendar = weeklyRecap.range === 'calendar';
   const recapNote = isCalendar ? 'Counts this calendar week (from Monday).' : 'Counts the last 7 days.';
   const startsLabel = weeklyRecap.startsAt
@@ -354,7 +406,7 @@ export function RightRail({
           <span>{recapText}</span>
         </p>
         <p className="rail-recap-note">{recapNote}</p>
-        {(topFriend || newFriend || streakDays >= 2) && (
+        {(topFriend || newFriend || topStreak) && (
           <ul className="rail-wrap-list" aria-label="This week's highlights">
             {topFriend && (
               <li>
@@ -372,12 +424,17 @@ export function RightRail({
                 </span>
               </li>
             )}
-            {streakDays >= 2 && (
+            {topStreak && (
               <li>
                 <Flame size={12} aria-hidden="true" />
                 <span>
-                  <strong>{streakDays}-day</strong> streak
+                  {streamerName(topStreak)}: <strong>{topStreak.streamStreak}-stream</strong> streak
                 </span>
+                {topStreak.streamStreakBest > topStreak.streamStreak && (
+                  <span className="rail-streak-best" title="Longest streak for this friend">
+                    Best {topStreak.streamStreakBest}
+                  </span>
+                )}
               </li>
             )}
           </ul>
@@ -387,7 +444,12 @@ export function RightRail({
         </button>
       </section>
     </aside>
-    <HangoutLogModal open={logOpen} onClose={() => setLogOpen(false)} streamers={streamers} />
+    <HangoutLogModal
+      open={logOpen}
+      onClose={() => setLogOpen(false)}
+      streamers={streamers}
+      onResetStreak={onResetStreak}
+    />
     </>
   );
 }

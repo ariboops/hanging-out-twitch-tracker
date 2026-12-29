@@ -1,6 +1,7 @@
 // Shared by the API server and test fixtures so serialized payloads cannot drift.
 
 import { normalizeRecapRange } from './recap.mjs';
+import { normalizeStreamStreak } from './streaks.mjs';
 import { normalizeRecommendationSettings } from './recommend-settings.mjs';
 import { normalizeNickname } from './nickname.mjs';
 import { normalizeTheme } from './themes.mjs';
@@ -10,6 +11,7 @@ export function serializeStreamer(channel, item) {
     Number.isInteger(channel.avgStartMinute) && channel.avgStartMinute >= 0 && channel.avgStartMinute < 1440
       ? channel.avgStartMinute
       : null;
+  const streamStreak = normalizeStreamStreak(item.streamStreak);
   return {
     login: channel.login,
     displayName: channel.displayName,
@@ -27,6 +29,8 @@ export function serializeStreamer(channel, item) {
     favorite: Boolean(item.favorite),
     addedAt: item.addedAt,
     lastVisitedAt: item.lastVisitedAt || null,
+    streamStreak: streamStreak.current,
+    streamStreakBest: streamStreak.best,
   };
 }
 

@@ -25,7 +25,7 @@ Builds are not code-signed yet. Windows may show a security warning for the inst
 - **Hangout timer:** Press **Watch** to start a timer, copy a ready-to-paste statement, and mark a visit. Undo recent actions.
 - **Follow import:** Connect Twitch to import every channel you follow, or paste up to 500 channel names or links.
 - **Favorites and alerts:** Star favorites, choose alerts for favorites or everyone, and turn sounds or desktop notifications on or off.
-- **Recap and log:** See a weekly recap, a 60-day hangout log, and recommendations based on stream length and visit history.
+- **Recap and stream streaks:** See a weekly recap, a 60-day hangout log, and recommendations based on stream length and visit history. Each friend has a stream streak: press **Watch** while they are live to count that stream. Watching the same stream again does not add more, and a live stream that ends without Watch resets the streak. You can also reset a streak by hand from the hangout log when you lose it on Twitch.
 - **Personal touches:** Choose from 8 character pictures or 8 color initials, 5 color themes plus System, streamer nicknames, and resizable columns.
 - **Local accounts:** Create an account with a username and password, make a one-time recovery code, and back up or restore your watchlist.
 - **Desktop companion:** Minimizing or closing hides the app in the tray while alerts keep working. On Windows, you can start the app when you sign in.
