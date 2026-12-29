@@ -27,7 +27,7 @@ Builds are not code-signed yet. Windows may show a security warning for the inst
 - **Favorites and alerts:** Star favorites, choose alerts for favorites or everyone, and turn sounds or desktop notifications on or off.
 - **Recap and stream streaks:** See a weekly recap, a 60-day hangout log, and recommendations based on stream length and visit history. Each friend has a stream streak: press **Watch** while they are live to count that stream. Watching the same stream again does not add more, and a live stream that ends without Watch resets the streak. You can also reset a streak by hand from the hangout log when you lose it on Twitch.
 - **Personal touches:** Choose from 8 character pictures or 8 color initials, 5 color themes plus System, streamer nicknames, and resizable columns.
-- **Local accounts:** Create an account with a username and password, make a one-time recovery code, and back up or restore your watchlist.
+- **Local accounts:** Create an account with a username and password, make a one-time recovery code, and back up or restore your watchlist, favorites and stream streaks.
 - **Desktop companion:** Minimizing or closing hides the app in the tray while alerts keep working. On Windows, you can start the app when you sign in.
 - **Demo mode:** Try the demo account with 12 sample streamers and live timers. Simulate a stream going live from Settings.
 - **Update check:** Use **Check for updates** in Settings to compare your version with the latest GitHub Release.

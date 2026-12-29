@@ -1064,6 +1064,7 @@ function buildApi(app, store, runtime) {
 
   app.get('/api/watchlist/export', requireAuth, (req, res) => {
     const user = req.user;
+    const itemsByLogin = new Map(user.watchlist.map((item) => [item.login, item]));
     const streamers = serializeStreamers(db().channels, user.watchlist).map((streamer) => ({
       login: streamer.login,
       displayName: streamer.displayName,
@@ -1071,6 +1072,7 @@ function buildApi(app, store, runtime) {
       favorite: streamer.favorite,
       addedAt: streamer.addedAt,
       lastVisitedAt: streamer.lastVisitedAt,
+      streamStreak: normalizeStreamStreak(itemsByLogin.get(streamer.login)?.streamStreak),
     }));
     const day = new Date().toISOString().slice(0, 10);
     res.setHeader('Content-Disposition', `attachment; filename="hanging-out-watchlist-${day}.json"`);
@@ -1095,12 +1097,22 @@ function buildApi(app, store, runtime) {
         if (!login || seen.has(login)) continue;
         seen.add(login);
         const rawNickname = item && typeof item === 'object' ? item.nickname : undefined;
+        const rawStreak = item && typeof item === 'object' ? item.streamStreak : undefined;
+        // Older backups have no streamStreak field, so keep the streak already on the watchlist.
+        // Ignore streak objects with no valid count so a broken backup cannot erase a streak.
+        const hasStreak = Boolean(
+          rawStreak &&
+            typeof rawStreak === 'object' &&
+            (Number.isInteger(rawStreak.current) || Number.isInteger(rawStreak.best)),
+        );
         entries.push({
           login,
           favorite: Boolean(item && typeof item === 'object' && item.favorite),
           displayName: asTrimmed(typeof item === 'object' && item ? item.displayName : '', DISPLAY_NAME_MAX).slice(0, DISPLAY_NAME_MAX),
           hasNickname: typeof rawNickname === 'string' || rawNickname === null,
           nickname: typeof rawNickname === 'string' ? normalizeNickname(rawNickname).slice(0, NICKNAME_MAX) : '',
+          hasStreak,
+          streamStreak: normalizeStreamStreak(rawStreak),
         });
       }
       if (entries.length === 0) throw httpError(400, 'No channel names found in that backup file.');
@@ -1131,7 +1143,13 @@ function buildApi(app, store, runtime) {
           const favoriteChanged = existing.favorite !== entry.favorite;
           const currentNickname = typeof existing.nickname === 'string' ? existing.nickname : '';
           const nicknameChanged = entry.hasNickname && entry.nickname !== currentNickname;
-          if (favoriteChanged || nicknameChanged) {
+          const currentStreak = normalizeStreamStreak(existing.streamStreak);
+          const streakChanged =
+            entry.hasStreak &&
+            (entry.streamStreak.current !== currentStreak.current ||
+              entry.streamStreak.best !== currentStreak.best ||
+              entry.streamStreak.lastStreamAt !== currentStreak.lastStreamAt);
+          if (favoriteChanged || nicknameChanged || streakChanged) {
             // Snapshot before changing anything, so one Undo restores the old list.
             restoreUndo.markAdded();
             if (favoriteChanged) existing.favorite = entry.favorite;
@@ -1139,6 +1157,7 @@ function buildApi(app, store, runtime) {
               if (entry.nickname) existing.nickname = entry.nickname;
               else delete existing.nickname;
             }
+            if (streakChanged) existing.streamStreak = entry.streamStreak;
             updated.push(entry.login);
           } else {
             skipped += 1;
@@ -1170,6 +1189,7 @@ function buildApi(app, store, runtime) {
         }
         const newItem = { login: entry.login, favorite: entry.favorite, addedAt: nowIso, lastVisitedAt: null };
         if (entry.nickname) newItem.nickname = entry.nickname;
+        if (entry.hasStreak) newItem.streamStreak = entry.streamStreak;
         user.watchlist.push(newItem);
         added.push(entry.login);
       }
@@ -1473,13 +1493,16 @@ function buildApi(app, store, runtime) {
       if (!twitchUser) throw new Error('Could not read your Twitch profile.');
 
       const follows = await twitch.fetchFollowedChannels({ userId: twitchUser.id, accessToken });
-      let followedStreams = [];
+      let followedStreams = null;
       try {
         followedStreams = await twitch.fetchFollowedStreams({ userId: twitchUser.id, accessToken });
       } catch (error) {
         console.warn('Could not load followed live streams:', error.message);
       }
-      const liveMap = new Map(followedStreams.map((stream) => [stream.user_login.toLowerCase(), stream]));
+      // If the live lookup failed, liveMap stays null so cached live channels keep their state.
+      const liveMap = followedStreams
+        ? new Map(followedStreams.map((stream) => [stream.user_login.toLowerCase(), stream]))
+        : null;
 
       const profileMap = await twitch.fetchUsersByLogins(
         follows.map((follow) => String(follow.broadcaster_login || '').toLowerCase()).filter(Boolean),
@@ -1505,7 +1528,7 @@ function buildApi(app, store, runtime) {
           displayName: profile?.display_name || follow.broadcaster_name,
           avatarUrl: profile?.profile_image_url,
           avatarSeed: login.length,
-          liveStream: liveMap.get(login) || null,
+          liveStream: liveMap ? liveMap.get(login) || null : undefined,
           syncedAt: nowIso,
         });
         localUser.watchlist.push({ login, favorite: false, addedAt: nowIso, lastVisitedAt: null });

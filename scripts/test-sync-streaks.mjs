@@ -29,12 +29,16 @@ function check(name, condition, detail = '') {
 }
 
 // ---------- Fake Twitch ----------
+const twitchAccount = { id: 'tw-100', login: 'sync_tester', display_name: 'Sync Tester' };
 const profiles = [
   { id: 'tw-1', login: 'cozy_one', display_name: 'Cozy One', profile_image_url: 'https://static.example.test/cozy.png' },
   { id: 'tw-2', login: 'luna_fan', display_name: 'Luna Fan', profile_image_url: 'https://static.example.test/luna.png' },
+  twitchAccount,
 ];
+const followCozy = { broadcaster_id: 'tw-1', broadcaster_login: 'cozy_one', broadcaster_name: 'Cozy One' };
 const streamOneStartedAt = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
 const streamTwoStartedAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+const streamThreeStartedAt = new Date(Date.now() - 10 * 60 * 1000).toISOString();
 const liveByLogin = new Map();
 function setStreams(startedAt, logins) {
   liveByLogin.clear();
@@ -66,17 +70,31 @@ function mockTwitch(input, init = {}) {
   const method = String(init.method || 'GET').toUpperCase();
 
   if (url.hostname === 'id.twitch.tv' && url.pathname === '/oauth2/token' && method === 'POST') {
-    return jsonResponse({ access_token: 'mock-app-token', expires_in: 3600, token_type: 'bearer' });
+    const grantType = new URLSearchParams(String(init.body || '')).get('grant_type');
+    const accessToken = grantType === 'authorization_code' ? 'mock-user-token' : 'mock-app-token';
+    return jsonResponse({ access_token: accessToken, expires_in: 3600, token_type: 'bearer' });
   }
 
   if (url.hostname === 'api.twitch.tv') {
     const headers = new Headers(init.headers || {});
-    if (headers.get('authorization') !== 'Bearer mock-app-token') {
+    const auth = headers.get('authorization');
+    const isUser = auth === 'Bearer mock-user-token';
+    if (auth !== 'Bearer mock-app-token' && !isUser) {
       return jsonResponse({ error: 'Unauthorized', status: 401, message: 'Invalid OAuth token' }, 401);
     }
     if (url.pathname === '/helix/users') {
       const logins = url.searchParams.getAll('login');
+      if (logins.length === 0) return jsonResponse({ data: isUser ? [twitchAccount] : [] });
       return jsonResponse({ data: profiles.filter((profile) => logins.includes(profile.login)) });
+    }
+    if (url.pathname === '/helix/channels/followed') {
+      if (!isUser) return jsonResponse({ error: 'Unauthorized' }, 401);
+      if (url.searchParams.get('user_id') !== twitchAccount.id) return jsonResponse({ error: 'Bad Request' }, 400);
+      return jsonResponse({ data: [followCozy], pagination: {} });
+    }
+    if (url.pathname === '/helix/streams/followed') {
+      if (!isUser) return jsonResponse({ error: 'Unauthorized' }, 401);
+      return jsonResponse({ error: 'Internal Server Error', status: 500, message: 'followed streams unavailable' }, 500);
     }
     if (url.pathname === '/helix/streams') {
       const logins = url.searchParams.getAll('user_login');
@@ -101,7 +119,7 @@ globalThis.fetch = mockTwitch;
 
 // ---------- HTTP helpers (use the real fetch, so these hit the real app server) ----------
 let cookie = '';
-async function appRequest(base, pathname, { method = 'GET', body } = {}) {
+async function appRequest(base, pathname, { method = 'GET', body, redirect = 'follow' } = {}) {
   const response = await originalFetch(`${base}${pathname}`, {
     method,
     headers: {
@@ -109,6 +127,7 @@ async function appRequest(base, pathname, { method = 'GET', body } = {}) {
       ...(cookie ? { cookie } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),
+    redirect,
   });
   for (const entry of response.headers.getSetCookie?.() || []) {
     const pair = entry.split(';')[0];
@@ -116,7 +135,7 @@ async function appRequest(base, pathname, { method = 'GET', body } = {}) {
   }
   const type = response.headers.get('content-type') || '';
   const data = type.includes('json') ? await response.json() : await response.text();
-  return { status: response.status, data };
+  return { status: response.status, data, location: response.headers.get('location') || '' };
 }
 
 let handle = null;
@@ -238,6 +257,161 @@ try {
       storedStreak('luna_fan')?.best === 1 &&
       storedStreak('luna_fan')?.lastStreamAt === streamTwoStartedAt,
     JSON.stringify({ cozy_one: storedStreak('cozy_one'), luna_fan: storedStreak('luna_fan') }),
+  );
+
+  // A third stream starts for Cozy One, which the first account has not watched yet.
+  const cookieA = cookie;
+  setStreams(streamThreeStartedAt, ['cozy_one']);
+  res = await appRequest(base, '/api/sync', { method: 'POST' });
+  const cozyOnStreamThree = res.data.streamers?.find((streamer) => streamer.login === 'cozy_one');
+  check(
+    'a new live stream starts for Cozy One before the import check',
+    res.status === 200 && cozyOnStreamThree?.isLive === true && cozyOnStreamThree?.liveStartedAt === streamThreeStartedAt,
+    JSON.stringify(cozyOnStreamThree),
+  );
+
+  // A second account imports its Twitch follows while the followed-streams call is broken.
+  cookie = '';
+  res = await appRequest(base, '/api/auth/register', {
+    method: 'POST',
+    body: { username: 'import_tester', displayName: 'Import Tester', password: 'super-secret-123', avatarSeed: 2 },
+  });
+  check('a second account registers for the import check', res.status === 201 && cookie.length > 0, `status ${res.status}`);
+  res = await appRequest(base, '/api/twitch/import/start', { redirect: 'manual' });
+  const importState = new URL(res.location || 'https://invalid.test').searchParams.get('state') || '';
+  check('the second account starts a Twitch follow import', res.status === 302 && importState.length >= 20, res.location);
+  res = await appRequest(
+    base,
+    `/api/twitch/import/callback?code=mock-auth-code&state=${encodeURIComponent(importState)}`,
+    { redirect: 'manual' },
+  );
+  const importUrl = new URL(res.location || 'https://invalid.test');
+  check(
+    'the import still completes when followed live streams cannot be loaded',
+    res.status === 302 && importUrl.searchParams.get('import') === 'ok' && importUrl.searchParams.get('added') === '1',
+    res.location,
+  );
+  cookie = cookieA;
+  res = await appRequest(base, '/api/watchlist');
+  const cozyAfterFailedImport = res.data.streamers?.find((streamer) => streamer.login === 'cozy_one');
+  check(
+    'a failed followed-streams lookup keeps cached live channels live and keeps the streak',
+    res.status === 200 &&
+      cozyAfterFailedImport?.isLive === true &&
+      cozyAfterFailedImport?.liveStartedAt === streamThreeStartedAt &&
+      cozyAfterFailedImport?.streamStreak === 2 &&
+      cozyAfterFailedImport?.streamStreakBest === 2,
+    JSON.stringify({ streamer: cozyAfterFailedImport, channel: handle.store.data.channels.cozy_one }),
+  );
+  const storedImportCozy = handle.store.data.users
+    .find((user) => user.username === 'import_tester')
+    ?.watchlist.find((item) => item.login === 'cozy_one');
+  check(
+    'the second account imported the friend whose cached channel stayed live',
+    Boolean(storedImportCozy),
+    JSON.stringify(storedImportCozy),
+  );
+
+  // ---------- Backup export and restore keep stream streaks ----------
+  cookie = cookieA;
+  res = await appRequest(base, '/api/watchlist/export');
+  const exported = res.data;
+  const exportedCozy = exported.streamers?.find((streamer) => streamer.login === 'cozy_one');
+  const exportedLuna = exported.streamers?.find((streamer) => streamer.login === 'luna_fan');
+  check(
+    'watchlist export includes each friend\'s current and best streak with its stream time',
+    res.status === 200 &&
+      exportedCozy?.streamStreak?.current === 2 &&
+      exportedCozy?.streamStreak?.best === 2 &&
+      exportedCozy?.streamStreak?.lastStreamAt === streamTwoStartedAt &&
+      exportedLuna?.streamStreak?.current === 0 &&
+      exportedLuna?.streamStreak?.best === 1 &&
+      exportedLuna?.streamStreak?.lastStreamAt === streamTwoStartedAt,
+    JSON.stringify(exported.streamers),
+  );
+
+  // A third account stands in for a new computer and restores the backup file.
+  cookie = '';
+  res = await appRequest(base, '/api/auth/register', {
+    method: 'POST',
+    body: { username: 'restore_tester', displayName: 'Restore Tester', password: 'super-secret-123', avatarSeed: 3 },
+  });
+  check('a third account registers for the restore check', res.status === 201 && cookie.length > 0, `status ${res.status}`);
+  res = await appRequest(base, '/api/watchlist/restore', { method: 'POST', body: { streamers: exported.streamers } });
+  const restoredCozy = res.data.streamers?.find((streamer) => streamer.login === 'cozy_one');
+  const restoredLuna = res.data.streamers?.find((streamer) => streamer.login === 'luna_fan');
+  check(
+    'restoring a backup on a new account keeps each current and best streak',
+    res.status === 200 &&
+      res.data.added?.length === 2 &&
+      restoredCozy?.streamStreak === 2 &&
+      restoredCozy?.streamStreakBest === 2 &&
+      restoredLuna?.streamStreak === 0 &&
+      restoredLuna?.streamStreakBest === 1,
+    JSON.stringify(res.data.streamers),
+  );
+  const restoredAccount = handle.store.data.users.find((user) => user.username === 'restore_tester');
+  const restoredStreak = (login) => restoredAccount?.watchlist.find((item) => item.login === login)?.streamStreak;
+  check(
+    'restored streaks keep their last stream time for later auto-reset checks',
+    restoredStreak('cozy_one')?.lastStreamAt === streamTwoStartedAt &&
+      restoredStreak('luna_fan')?.lastStreamAt === streamTwoStartedAt,
+    JSON.stringify({ cozy_one: restoredStreak('cozy_one'), luna_fan: restoredStreak('luna_fan') }),
+  );
+
+  // An older backup with no streak field, or a broken streak value, must keep the streaks already on the watchlist.
+  res = await appRequest(base, '/api/watchlist/restore', {
+    method: 'POST',
+    body: {
+      streamers: [
+        { login: 'cozy_one', favorite: true },
+        { login: 'luna_fan', favorite: false, streamStreak: {} },
+      ],
+    },
+  });
+  const afterOldBackup = (login) => res.data.streamers?.find((streamer) => streamer.login === login);
+  check(
+    'a backup without a usable stream streak keeps existing streaks when it updates a friend',
+    res.status === 200 &&
+      res.data.updated?.includes('cozy_one') &&
+      res.data.skipped === 1 &&
+      afterOldBackup('cozy_one')?.favorite === true &&
+      afterOldBackup('cozy_one')?.streamStreak === 2 &&
+      afterOldBackup('cozy_one')?.streamStreakBest === 2 &&
+      afterOldBackup('luna_fan')?.streamStreak === 0 &&
+      afterOldBackup('luna_fan')?.streamStreakBest === 1,
+    JSON.stringify({ updated: res.data.updated, skipped: res.data.skipped, streamers: res.data.streamers }),
+  );
+
+  // A newer backup updates the streak of a friend who is already on the watchlist.
+  res = await appRequest(base, '/api/watchlist/restore', {
+    method: 'POST',
+    body: {
+      streamers: [
+        { login: 'cozy_one', favorite: true, streamStreak: { current: 1, best: 4, lastStreamAt: streamOneStartedAt } },
+      ],
+    },
+  });
+  const updatedCozy = res.data.streamers?.find((streamer) => streamer.login === 'cozy_one');
+  check(
+    'restoring a backup updates the streak of a friend already on the watchlist',
+    res.status === 200 &&
+      res.data.updated?.includes('cozy_one') &&
+      updatedCozy?.streamStreak === 1 &&
+      updatedCozy?.streamStreakBest === 4 &&
+      restoredStreak('cozy_one')?.lastStreamAt === streamOneStartedAt,
+    JSON.stringify({ updated: res.data.updated, streamer: updatedCozy, stored: restoredStreak('cozy_one') }),
+  );
+  res = await appRequest(base, '/api/undo', { method: 'POST' });
+  const undoneCozy = res.data.streamers?.find((streamer) => streamer.login === 'cozy_one');
+  check(
+    'undo after a restore brings back the earlier streak',
+    res.status === 200 &&
+      res.data.undoneLabel === 'Restored 1 channel' &&
+      undoneCozy?.streamStreak === 2 &&
+      undoneCozy?.streamStreakBest === 2 &&
+      restoredStreak('cozy_one')?.lastStreamAt === streamTwoStartedAt,
+    JSON.stringify({ label: res.data.undoneLabel, streamer: undoneCozy, stored: restoredStreak('cozy_one') }),
   );
 } catch (error) {
   failures.push(`unexpected error: ${error.stack || error.message}`);

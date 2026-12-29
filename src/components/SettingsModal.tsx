@@ -793,8 +793,8 @@ export function SettingsModal({
             <Download size={17} /> Watchlist backup
           </h3>
           <p className="settings-copy">
-            Save a copy of your watchlist and favorites, or restore one on this or another account. Restoring adds
-            missing friends and keeps everyone already on your list.
+            Save a copy of your watchlist, favorites and stream streaks, or restore one on this or another account.
+            Restoring adds missing friends, keeps everyone already on your list, and restores streaks from the backup.
           </p>
           <div className="settings-actions">
             <button type="button" className="btn btn-soft" onClick={() => void handleExport()} disabled={backupBusy}>

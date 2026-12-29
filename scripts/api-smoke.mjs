@@ -224,11 +224,16 @@ check(
     res.data.version === 1 &&
     res.data.streamers.length === 14 &&
     res.data.streamers.some((streamer) => streamer.login === 'orbitollie' && streamer.nickname === 'Orbit Buddy') &&
+    res.data.streamers.find((streamer) => streamer.login === 'pixelpilot')?.streamStreak?.current === 4 &&
+    res.data.streamers.find((streamer) => streamer.login === 'pixelpilot')?.streamStreak?.best === 5 &&
+    res.data.streamers.find((streamer) => streamer.login === 'lunarae')?.streamStreak?.current === 3 &&
     res.data.streamers.every(
       (streamer) =>
         typeof streamer.login === 'string' &&
         typeof streamer.favorite === 'boolean' &&
-        (streamer.nickname === null || typeof streamer.nickname === 'string'),
+        (streamer.nickname === null || typeof streamer.nickname === 'string') &&
+        typeof streamer.streamStreak?.current === 'number' &&
+        typeof streamer.streamStreak?.best === 'number',
     ),
   JSON.stringify({ status: res.status, count: res.data.streamers?.length }),
 );
