@@ -295,10 +295,11 @@ try {
     'desktop metadata reports Twitch mode, desktop mode and the fixed callback',
     meta.desktop === true &&
       meta.callbackUrl === DESKTOP_CALLBACK_URL &&
-      Object.keys(meta).sort().join(',') === 'callbackUrl,demoAvailable,desktop,mode,twitchConfigured' &&
+      Object.keys(meta).sort().join(',') === 'callbackUrl,demoAvailable,desktop,emailResetAvailable,mode,twitchConfigured' &&
       meta.mode === 'twitch' &&
       meta.twitchConfigured === true &&
-      meta.demoAvailable === false,
+      meta.demoAvailable === false &&
+      meta.emailResetAvailable === false,
     JSON.stringify(meta),
   );
   check('PUBLIC_URL and origin hints cannot change the desktop callback', meta.callbackUrl === DESKTOP_CALLBACK_URL, meta.callbackUrl);
