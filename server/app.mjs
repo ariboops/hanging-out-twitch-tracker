@@ -62,7 +62,9 @@ function normalizeRecoveryCode(value) {
 
 /** Empty string for a blank email, lowercase address when valid, or null when invalid. */
 function normalizeEmail(value) {
-  const email = typeof value === 'string' ? value.trim().toLowerCase() : '';
+  if (value == null) return '';
+  if (typeof value !== 'string') return null;
+  const email = value.trim().toLowerCase();
   if (!email) return '';
   if (email.length > EMAIL_MAX || !EMAIL_RE.test(email)) return null;
   return email;
@@ -98,6 +100,13 @@ function httpError(status, message) {
   const error = new Error(message);
   error.status = status;
   return error;
+}
+
+function assertPassword(password) {
+  if (password.length < 8) throw httpError(400, 'Passwords need at least 8 characters.');
+  if (Buffer.byteLength(password, 'utf8') > 72) {
+    throw httpError(400, 'That password is too long. Use 72 characters or fewer.');
+  }
 }
 
 /** Accept only a plain http(s) origin such as http://localhost:43117 or https://app.example.com. */
@@ -297,10 +306,16 @@ function buildApi(app, store, runtime) {
   const db = () => store.data;
   const undoSnapshots = new Map();
 
-  function getOrigin(req) {
-    // The desktop app has one permanent public origin. Web settings and headers cannot change it.
+  /**
+   * Origin for password reset links. The desktop app has one fixed origin. For the web app, use
+   * PUBLIC_URL, or a loopback host for local use. Other hosts are rejected so a forged Host header
+   * cannot send a reset token to another site.
+   */
+  function resetLinkOrigin(req) {
     if (runtime.desktopOrigin) return runtime.desktopOrigin;
-    return configuredPublicOrigin() || `${req.protocol}://${req.get('host')}`;
+    if (configuredPublicOrigin()) return configuredPublicOrigin();
+    const host = req.get('host') || '';
+    return /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(host) ? `${req.protocol}://${host}` : null;
   }
 
   /**
@@ -312,7 +327,7 @@ function buildApi(app, store, runtime) {
     return (
       configuredPublicOrigin() ||
       cleanOrigin(typeof req.query.origin === 'string' ? req.query.origin : '') ||
-      getOrigin(req)
+      `${req.protocol}://${req.get('host')}`
     );
   }
 
@@ -370,19 +385,23 @@ function buildApi(app, store, runtime) {
     return `${req.ip || 'unknown'}|${String(username || '').toLowerCase()}`;
   }
 
-  function loginBlocked(key) {
-    const now = Date.now();
-    const recent = (runtime.loginAttempts.get(key) || []).filter((time) => now - time < LOGIN_WINDOW_MS);
-    if (recent.length === 0) runtime.loginAttempts.delete(key);
-    else runtime.loginAttempts.set(key, recent);
-    return recent.length >= MAX_LOGIN_ATTEMPTS;
+  function rateLimiter(limit, windowMs) {
+    const hits = new Map();
+    const recent = (key) => {
+      const now = Date.now();
+      const list = (hits.get(key) || []).filter((time) => now - time < windowMs);
+      if (list.length === 0) hits.delete(key);
+      else hits.set(key, list);
+      return list;
+    };
+    return {
+      blocked: (key) => recent(key).length >= limit,
+      note: (key) => hits.set(key, [...recent(key), Date.now()].slice(-limit)),
+      clear: (key) => hits.delete(key),
+    };
   }
-
-  function noteFailedLogin(key) {
-    const list = runtime.loginAttempts.get(key) || [];
-    list.push(Date.now());
-    runtime.loginAttempts.set(key, list.slice(-MAX_LOGIN_ATTEMPTS));
-  }
+  const loginLimiter = rateLimiter(MAX_LOGIN_ATTEMPTS, LOGIN_WINDOW_MS);
+  const resetLimiter = rateLimiter(MAX_RESET_REQUESTS, RESET_WINDOW_MS);
 
   function findUserByIdentifier(identifier) {
     const needle = String(identifier || '').trim().toLowerCase();
@@ -402,24 +421,22 @@ function buildApi(app, store, runtime) {
   }
 
   function clearPasswordResets(userId) {
-    if (!db().passwordResets) return;
     for (const [hash, reset] of Object.entries(db().passwordResets)) {
       if (reset.userId === userId) delete db().passwordResets[hash];
     }
   }
 
-  function resetBlocked(key) {
-    const now = Date.now();
-    const recent = (runtime.resetRequests.get(key) || []).filter((time) => now - time < RESET_WINDOW_MS);
-    if (recent.length === 0) runtime.resetRequests.delete(key);
-    else runtime.resetRequests.set(key, recent);
-    return recent.length >= MAX_RESET_REQUESTS;
-  }
-
-  function noteResetRequest(key) {
-    const list = runtime.resetRequests.get(key) || [];
-    list.push(Date.now());
-    runtime.resetRequests.set(key, list.slice(-MAX_RESET_REQUESTS));
+  /** Set a new password, sign the user in, and retire old sessions, codes and reset links. */
+  function completePasswordReset(user, newPassword, res) {
+    user.passwordHash = bcrypt.hashSync(newPassword, 10);
+    user.recoveryCodeHash = null;
+    clearPasswordResets(user.id);
+    for (const [hash, session] of Object.entries(db().sessions)) {
+      if (session.userId === user.id) delete db().sessions[hash];
+    }
+    undoSnapshots.delete(user.id);
+    startSession(res, user.id);
+    res.json({ user: publicUser(user) });
   }
 
   function findItem(user, login) {
@@ -681,12 +698,7 @@ function buildApi(app, store, runtime) {
       if (displayName.length < 1 || displayName.length > DISPLAY_NAME_MAX) {
         throw httpError(400, `Display names need 1 to ${DISPLAY_NAME_MAX} characters.`);
       }
-      if (password.length < 8) {
-        throw httpError(400, 'Passwords need at least 8 characters.');
-      }
-      if (Buffer.byteLength(password, 'utf8') > 72) {
-        throw httpError(400, 'That password is too long. Use 72 characters or fewer.');
-      }
+      assertPassword(password);
       const email = normalizeEmail(body.email);
       if (email === null) {
         throw httpError(400, 'Enter a valid email address, or leave it empty.');
@@ -694,7 +706,7 @@ function buildApi(app, store, runtime) {
       if (db().users.some((user) => user.username === username)) {
         throw httpError(409, 'That username is already taken. Try another one.');
       }
-      if (email && db().users.some((user) => !user.isDemo && user.email && user.email.toLowerCase() === email)) {
+      if (email && emailInUse(email)) {
         throw httpError(409, 'That email address is already used by another account.');
       }
 
@@ -735,15 +747,15 @@ function buildApi(app, store, runtime) {
       const password = typeof body.password === 'string' ? body.password : '';
       const key = authKey(req, username);
 
-      if (loginBlocked(key)) {
+      if (loginLimiter.blocked(key)) {
         throw httpError(429, 'Too many sign-in tries. Wait a few minutes, then try again.');
       }
       const user = db().users.find((candidate) => candidate.username === username);
       if (!user || !user.passwordHash || !bcrypt.compareSync(password, user.passwordHash)) {
-        noteFailedLogin(key);
+        loginLimiter.note(key);
         throw httpError(401, 'That username and password do not match.');
       }
-      runtime.loginAttempts.delete(key);
+      loginLimiter.clear(key);
       startSession(res, user.id);
       res.json({ user: publicUser(user) });
     } catch (error) {
@@ -759,32 +771,19 @@ function buildApi(app, store, runtime) {
       const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
       const key = authKey(req, username);
 
-      if (loginBlocked(key)) {
+      if (loginLimiter.blocked(key)) {
         throw httpError(429, 'Too many sign-in tries. Wait a few minutes, then try again.');
       }
       if (!code) throw httpError(400, 'Enter your recovery code.');
-      if (newPassword.length < 8) {
-        throw httpError(400, 'Passwords need at least 8 characters.');
-      }
-      if (Buffer.byteLength(newPassword, 'utf8') > 72) {
-        throw httpError(400, 'That password is too long. Use 72 characters or fewer.');
-      }
+      assertPassword(newPassword);
       const user = db().users.find((candidate) => candidate.username === username);
-      const matches = Boolean(user?.recoveryCodeHash) && Boolean(code) && bcrypt.compareSync(code, user.recoveryCodeHash);
+      const matches = Boolean(user?.recoveryCodeHash) && bcrypt.compareSync(code, user.recoveryCodeHash);
       if (!user || !matches) {
-        noteFailedLogin(key);
+        loginLimiter.note(key);
         throw httpError(401, 'That username and recovery code do not match.');
       }
-      runtime.loginAttempts.delete(key);
-      user.passwordHash = bcrypt.hashSync(newPassword, 10);
-      user.recoveryCodeHash = null;
-      clearPasswordResets(user.id);
-      for (const [hash, session] of Object.entries(db().sessions)) {
-        if (session.userId === user.id) delete db().sessions[hash];
-      }
-      undoSnapshots.delete(user.id);
-      startSession(res, user.id);
-      res.json({ user: publicUser(user) });
+      loginLimiter.clear(key);
+      completePasswordReset(user, newPassword, res);
     } catch (error) {
       next(error);
     }
@@ -803,41 +802,40 @@ function buildApi(app, store, runtime) {
       const body = req.body || {};
       const identifier = typeof body.identifier === 'string' ? body.identifier.trim() : '';
       const key = req.ip || 'unknown';
-      if (resetBlocked(key)) {
+      if (resetLimiter.blocked(key)) {
         throw httpError(429, 'Too many reset requests. Wait a few minutes, then try again.');
       }
       if (!emailConfigured()) {
         throw httpError(503, 'Email password reset is not set up on this server. Use a recovery code instead.');
       }
+      const origin = resetLinkOrigin(req);
+      if (!origin) {
+        throw httpError(503, 'Set PUBLIC_URL on this server before sending password reset emails.');
+      }
       if (!identifier) throw httpError(400, 'Enter your username or email address.');
-      noteResetRequest(key);
+      resetLimiter.note(key);
       const message =
         'If that account has an email address, a reset link is on its way. Check your inbox and spam folder.';
       const user = findUserByIdentifier(identifier);
-      if (!user || !user.email) {
-        res.json({ ok: true, message });
-        return;
-      }
-      if (!db().passwordResets) db().passwordResets = {};
-      clearPasswordResets(user.id);
-      const token = crypto.randomBytes(32).toString('hex');
-      const hash = sha256(token);
-      db().passwordResets[hash] = { userId: user.id, expiresAt: Date.now() + PASSWORD_RESET_TTL_MS };
-      store.save();
-      try {
-        await sendPasswordResetEmail({
-          to: user.email,
-          displayName: user.displayName,
-          resetUrl: `${getOrigin(req)}/?reset=${token}`,
-          expiresMinutes: Math.round(PASSWORD_RESET_TTL_MS / 60_000),
-        });
-      } catch (emailError) {
-        console.error('Password reset email failed:', emailError.message);
-        delete db().passwordResets[hash];
+      if (user && user.email) {
+        const token = crypto.randomBytes(32).toString('hex');
+        try {
+          await sendPasswordResetEmail({
+            to: user.email,
+            displayName: user.displayName,
+            resetUrl: `${origin}/?reset=${token}`,
+            expiresMinutes: Math.round(PASSWORD_RESET_TTL_MS / 60_000),
+          });
+        } catch (emailError) {
+          console.error('Password reset email failed:', emailError.message);
+          throw httpError(502, 'We could not send the reset email right now. Try again later.');
+        }
+        // Replace earlier links only after the new email is out.
+        clearPasswordResets(user.id);
+        db().passwordResets[sha256(token)] = { userId: user.id, expiresAt: Date.now() + PASSWORD_RESET_TTL_MS };
         store.save();
-        throw httpError(502, 'We could not send the reset email right now. Try again later.');
       }
-      res.json({ ok: true, message });
+      res.json({ message });
     } catch (error) {
       next(error);
     }
@@ -849,18 +847,13 @@ function buildApi(app, store, runtime) {
       const token = typeof body.token === 'string' ? body.token.trim() : '';
       const newPassword = typeof body.newPassword === 'string' ? body.newPassword : '';
       const key = authKey(req, 'password-reset');
-      if (loginBlocked(key)) {
+      if (loginLimiter.blocked(key)) {
         throw httpError(429, 'Too many tries. Wait a few minutes, then try again.');
       }
-      if (newPassword.length < 8) {
-        throw httpError(400, 'Passwords need at least 8 characters.');
-      }
-      if (Buffer.byteLength(newPassword, 'utf8') > 72) {
-        throw httpError(400, 'That password is too long. Use 72 characters or fewer.');
-      }
-      const invalid = () => httpError(400, 'That reset link is invalid or has expired. Request a new one.');
-      if (!token) throw invalid();
-      const resets = db().passwordResets || {};
+      assertPassword(newPassword);
+      const invalidLink = 'That reset link is invalid or has expired. Request a new one.';
+      if (!token) throw httpError(400, invalidLink);
+      const resets = db().passwordResets;
       const hash = sha256(token);
       const reset = resets[hash];
       const user = reset ? db().users.find((candidate) => candidate.id === reset.userId && !candidate.isDemo) : null;
@@ -869,19 +862,11 @@ function buildApi(app, store, runtime) {
           delete resets[hash];
           store.save();
         }
-        noteFailedLogin(key);
-        throw invalid();
+        loginLimiter.note(key);
+        throw httpError(400, invalidLink);
       }
-      runtime.loginAttempts.delete(key);
-      user.passwordHash = bcrypt.hashSync(newPassword, 10);
-      user.recoveryCodeHash = null;
-      clearPasswordResets(user.id);
-      for (const [sessionHash, session] of Object.entries(db().sessions)) {
-        if (session.userId === user.id) delete db().sessions[sessionHash];
-      }
-      undoSnapshots.delete(user.id);
-      startSession(res, user.id);
-      res.json({ user: publicUser(user) });
+      loginLimiter.clear(key);
+      completePasswordReset(user, newPassword, res);
     } catch (error) {
       next(error);
     }
@@ -923,6 +908,7 @@ function buildApi(app, store, runtime) {
       const body = req.body || {};
       const user = req.user;
       const updates = {};
+      let emailChanged = false;
 
       if ('displayName' in body) {
         const displayName = asTrimmed(body.displayName, DISPLAY_NAME_MAX);
@@ -942,8 +928,7 @@ function buildApi(app, store, runtime) {
         }
         if ((user.email || '') !== email) {
           updates.email = email || null;
-          // A link sent to the old address must stop working after an email change.
-          clearPasswordResets(user.id);
+          emailChanged = true;
         }
       }
       if ('displayName' in body || 'avatarSeed' in body) {
@@ -986,6 +971,8 @@ function buildApi(app, store, runtime) {
         updates.launchAtLogin = body.launchAtLogin;
       }
       Object.assign(user, updates);
+      // Links sent to the old address must stop working after a successful email change.
+      if (emailChanged) clearPasswordResets(user.id);
       store.save();
       res.json({ user: publicUser(user) });
     } catch (error) {
@@ -1756,8 +1743,6 @@ export async function startServer({
   const runtime = {
     desktopOrigin: fixedDesktopOrigin,
     envFile: resolvedEnvFile,
-    loginAttempts: new Map(),
-    resetRequests: new Map(),
     syncRealChannels: null,
     enqueueAveragesForUser: null,
     syncPromise: null,

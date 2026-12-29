@@ -8,6 +8,7 @@ import path from 'node:path';
 process.env.HANGING_OUT_DISABLE_EVENTSUB = '1';
 delete process.env.TWITCH_CLIENT_ID;
 delete process.env.TWITCH_CLIENT_SECRET;
+delete process.env.PUBLIC_URL;
 process.env.UPDATE_FEED_URL = 'https://updates.example.test/latest.json';
 
 let passed = 0;
@@ -92,6 +93,35 @@ function tokenFrom(mail) {
   return match ? match[1] : '';
 }
 
+/** Send a reset request with a forged Host header, bypassing fetch's Host handling. */
+function requestAsHost(host, body) {
+  return new Promise((resolve, reject) => {
+    const payload = JSON.stringify(body);
+    const request = http.request(
+      {
+        hostname: '127.0.0.1',
+        port: Number(new URL(base).port),
+        path: '/api/auth/password-reset/request',
+        method: 'POST',
+        headers: {
+          Host: host,
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+        },
+      },
+      (response) => {
+        let raw = '';
+        response.on('data', (chunk) => {
+          raw += chunk;
+        });
+        response.on('end', () => resolve({ status: response.statusCode, data: JSON.parse(raw || '{}') }));
+      },
+    );
+    request.on('error', reject);
+    request.end(payload);
+  });
+}
+
 const alice = makeClient();
 const bob = makeClient();
 const carol = makeClient();
@@ -120,6 +150,12 @@ try {
   });
   check('register rejects an invalid email', res.status === 400, JSON.stringify(res.data));
 
+  res = await makeClient().call('/auth/register', {
+    method: 'POST',
+    body: { username: 'number_mail', displayName: 'Number Mail', email: 123, password: 'a-good-password' },
+  });
+  check('register rejects a non-text email', res.status === 400, JSON.stringify(res.data));
+
   res = await bob.call('/auth/register', {
     method: 'POST',
     body: { username: 'bob', displayName: 'Bob', email: 'ALICE@example.com', password: 'a-good-password' },
@@ -141,6 +177,12 @@ try {
   // ---------- PATCH email ----------
   res = await bob.call('/me', { method: 'PATCH', body: { email: 'nope' } });
   check('profile update rejects an invalid email', res.status === 400);
+  res = await bob.call('/me', { method: 'PATCH', body: { email: 123 } });
+  check(
+    'profile update rejects a non-text email and keeps the saved address',
+    res.status === 400 && server.store.data.users.find((entry) => entry.username === 'bob').email === 'bob@example.com',
+    JSON.stringify(res.data),
+  );
   res = await bob.call('/me', { method: 'PATCH', body: { email: 'alice@example.com' } });
   check('profile update rejects another account email', res.status === 409);
   res = await carol.call('/me', { method: 'PATCH', body: { email: 'alice@example.com' } });
@@ -246,15 +288,37 @@ try {
   const expiredToken = tokenFrom(emails.at(-1));
   check('next reset link goes to the newest email', res.status === 200 && emails.at(-1)?.body?.to?.[0] === 'alice.final@example.com' && expiredToken.length === 64);
 
+  // ---------- Failed profile save keeps the pending link ----------
+  const aliceAccount = server.store.data.users.find((entry) => entry.username === 'alice');
+  const resetCount = () => Object.keys(server.store.data.passwordResets).length;
+  const aliceResets = () =>
+    Object.values(server.store.data.passwordResets).filter((entry) => entry.userId === aliceAccount.id).length;
+  res = await fresh.call('/me', {
+    method: 'PATCH',
+    body: { email: 'alice.keep@example.com', theme: 'not-a-theme' },
+  });
+  check(
+    'a rejected profile update keeps the email and pending reset link',
+    res.status === 400 && aliceAccount.email === 'alice.final@example.com' && aliceResets() === 1,
+    JSON.stringify({ status: res.status, resets: aliceResets(), error: res.data?.error }),
+  );
+
   // ---------- Expiry ----------
-  const resetEntries = Object.entries(server.store.data.passwordResets);
-  const expiredEntry = resetEntries.find(([, entry]) => entry.userId === res.data?.user?.id || entry.expiresAt > Date.now());
-  if (resetEntries.length > 0) {
-    for (const [, entry] of resetEntries) entry.expiresAt = Date.now() - 1;
-    server.store.save();
-  }
+  for (const entry of Object.values(server.store.data.passwordResets)) entry.expiresAt = Date.now() - 1;
+  server.store.save();
   res = await makeClient().call('/auth/password-reset/confirm', { method: 'POST', body: { token: expiredToken, newPassword: 'another-password' } });
-  check('an expired reset link is rejected', res.status === 400 && Boolean(expiredEntry), JSON.stringify({ entries: resetEntries.length, status: res.status }));
+  check(
+    'an expired reset link is rejected and removed',
+    res.status === 400 && aliceResets() === 0,
+    JSON.stringify({ status: res.status, resets: aliceResets() }),
+  );
+
+  const forged = await requestAsHost('evil.example', { identifier: 'alice' });
+  check(
+    'reset links reject an untrusted Host header when PUBLIC_URL is not set',
+    forged.status === 503 && /PUBLIC_URL/.test(forged.data.error || ''),
+    JSON.stringify(forged),
+  );
 
   // ---------- Email provider failure ----------
   failEmail = true;
@@ -264,7 +328,21 @@ try {
     res.status === 502 && /could not send/i.test(res.data.error || '') && !/provider down/.test(JSON.stringify(res.data)),
     JSON.stringify(res.data),
   );
-  check('a failed send leaves no reset token behind', Object.keys(server.store.data.passwordResets).length === 0, JSON.stringify(server.store.data.passwordResets));
+  check('a failed send leaves no reset token behind', resetCount() === 0, JSON.stringify(server.store.data.passwordResets));
+  failEmail = false;
+
+  res = await makeClient().call('/auth/password-reset/request', { method: 'POST', body: { identifier: 'bob' } });
+  const bobToken = tokenFrom(emails.at(-1));
+  check('a user gets a reset link before a later provider failure', res.status === 200 && bobToken.length === 64);
+  failEmail = true;
+  res = await makeClient().call('/auth/password-reset/request', { method: 'POST', body: { identifier: 'bob' } });
+  check(
+    'a failed resend keeps the earlier link',
+    res.status === 502 && resetCount() === 1,
+    JSON.stringify({ status: res.status, resets: resetCount() }),
+  );
+  res = await makeClient().call('/auth/password-reset/confirm', { method: 'POST', body: { token: bobToken, newPassword: 'bob-new-password' } });
+  check('the earlier link still resets the password after a failed resend', res.status === 200, JSON.stringify(res.data));
   failEmail = false;
 
   // ---------- Rate limit ----------

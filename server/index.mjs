@@ -1,4 +1,5 @@
 import { startServer } from './app.mjs';
+import { emailConfigured } from './email.mjs';
 
 const args = process.argv.slice(2);
 const hasFlag = (flag) => args.includes(flag);
@@ -19,7 +20,7 @@ try {
   } else {
     console.log('Twitch API keys found. Live data and follow import are active.');
   }
-  if (process.env.RESEND_API_KEY && process.env.EMAIL_FROM) {
+  if (emailConfigured()) {
     console.log('Email password reset is active.');
   } else {
     console.log('Email password reset is off. Add RESEND_API_KEY and EMAIL_FROM to turn it on. Recovery codes still work.');

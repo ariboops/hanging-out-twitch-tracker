@@ -482,7 +482,7 @@ export function SettingsModal({
                   maxLength={254}
                   disabled={busy}
                 />
-                <span className="settings-footnote">Used for password reset links. Leave it empty to turn email reset off.</span>
+                <span className="settings-footnote">Optional. Used for password reset links when email reset is set up.</span>
               </label>
               <div>
                 <span className="field-label">Profile picture</span>

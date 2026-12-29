@@ -95,17 +95,17 @@ Users can add an email address in Settings or when they create an account. When 
 
 Hanging Out sends reset emails through [Resend](https://resend.com). Set `RESEND_API_KEY` and `EMAIL_FROM` to a sender address you verified in Resend:
 
-- **Web app:** Put both lines in `.env` or your host's environment settings.
+- **Web app:** Put both lines in `.env` or your host's environment settings. Set `PUBLIC_URL` to the public address of the app so reset links point there. Local addresses such as `http://localhost:3000` work without `PUBLIC_URL`; other hosts need it before the server sends reset emails.
 - **Installed desktop app:** Put both lines in `config.env` in the user data folder, then restart the app.
 
-Without these lines, the email option is hidden and users reset passwords with a recovery code.
+Without these lines, the email option is hidden and users reset passwords with a recovery code. After a reset, the old password and recovery code stop working, and other signed-in sessions end.
 
 ## Configuration
 
 | Variable | Used by | Purpose |
 | --- | --- | --- |
 | `TWITCH_CLIENT_ID`, `TWITCH_CLIENT_SECRET` | Web and desktop | Turn on real Twitch data and follow import. Leave empty for demo mode. |
-| `PUBLIC_URL` | Web | Public address of the web app, such as `https://your-app.example.com`. Sets the Twitch callback to `<PUBLIC_URL>/api/twitch/import/callback`. The desktop app ignores this value. |
+| `PUBLIC_URL` | Web | Public address of the web app, such as `https://your-app.example.com`. Sets the Twitch callback to `<PUBLIC_URL>/api/twitch/import/callback` and the base of password reset links. The desktop app ignores this value. |
 | `COOKIE_SECURE` | Web | Set to `true` when the web app is served over HTTPS. |
 | `RESEND_API_KEY`, `EMAIL_FROM` | Web and desktop | Turn on password reset emails through Resend. `EMAIL_FROM` is the sender address, such as `Hanging Out <you@example.com>`. Leave both empty to use recovery codes only. |
 | `EMAIL_API_URL` | Web and desktop | Optional. Use a Resend-compatible email endpoint instead of `https://api.resend.com/emails`. |
@@ -150,7 +150,7 @@ npm run test:import       # All offline test suites
 npm run test:live-twitch  # Live Twitch API checks; skips without keys
 ```
 
-`npm run test:import` runs the offline checks for Twitch import, recap, EventSub, recommendations, the UI, the desktop main process, and the Windows installer helper. You can run narrower checks with `npm run test:ui`, `npm run test:desktop`, `npm run test:win-helper`, and the other scripts in [package.json](package.json).
+`npm run test:import` runs the offline checks for Twitch import, recap, EventSub, recommendations, the UI, password reset, the desktop main process, and the Windows installer helper. You can run narrower checks with `npm run test:ui`, `npm run test:desktop`, `npm run test:win-helper`, and the other scripts in [package.json](package.json).
 
 ## Project structure
 

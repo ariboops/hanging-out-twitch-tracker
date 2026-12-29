@@ -219,7 +219,6 @@ globalThis.fetch = async (input, init = {}) => {
     const body = JSON.parse(init.body || '{}');
     resetRequests.push(body);
     return jsonResponse(200, {
-      ok: true,
       message: 'If that account has an email address, a reset link is on its way. Check your inbox and spam folder.',
     });
   }
@@ -530,6 +529,58 @@ try {
     }
     window.history.replaceState({}, '', '/');
     resetContainer.remove();
+  }
+
+  // Forgot password without email reset: recovery code form opens directly, and a shown password hides again.
+  const codeOnlyContainer = document.createElement('div');
+  document.body.appendChild(codeOnlyContainer);
+  const codeOnlyRoot = createRoot(codeOnlyContainer);
+  try {
+    await act(async () => {
+      codeOnlyRoot.render(
+        React.createElement(AuthScreen, {
+          meta: { ...resetMeta, emailResetAvailable: false },
+          onAuthed: async () => {},
+          pushToast: () => {},
+        }),
+      );
+    });
+    const codeOnlyButtons = () => [...codeOnlyContainer.querySelectorAll('button')];
+    await act(async () => {
+      codeOnlyButtons()
+        .find((button) => normalizedText(button) === 'Forgot password?')
+        ?.click();
+    });
+    const codeOnlyPassword = () => codeOnlyContainer.querySelector('.password-wrap input');
+    check(
+      'forgot password opens the recovery code form directly when email reset is off',
+      normalizedText(codeOnlyContainer.querySelector('.auth-card-top h2')) === 'Reset your password' &&
+        !codeOnlyButtons().some((button) => normalizedText(button) === 'Email link') &&
+        [...codeOnlyContainer.querySelectorAll('.field-label')].some(
+          (label) => normalizedText(label) === 'Recovery code',
+        ),
+      JSON.stringify({ buttons: codeOnlyButtons().map((button) => normalizedText(button)) }),
+    );
+    await act(async () => {
+      codeOnlyContainer.querySelector('.password-toggle')?.click();
+    });
+    check('the password eye button shows the password', codeOnlyPassword()?.getAttribute('type') === 'text');
+    await act(async () => {
+      codeOnlyButtons()
+        .find((button) => normalizedText(button) === 'Back to sign in')
+        ?.click();
+    });
+    check(
+      'the password hides again after leaving the reset form',
+      codeOnlyPassword()?.getAttribute('type') === 'password' &&
+        normalizedText(codeOnlyContainer.querySelector('.auth-form button[type="submit"]')) === 'Sign in',
+      JSON.stringify({ type: codeOnlyPassword()?.getAttribute('type') }),
+    );
+  } finally {
+    await act(async () => {
+      codeOnlyRoot.unmount();
+    });
+    codeOnlyContainer.remove();
   }
 
   const predictionNow = Date.parse('2026-12-25T12:00:00Z');

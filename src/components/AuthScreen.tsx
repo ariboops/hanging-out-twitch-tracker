@@ -31,12 +31,42 @@ const PREVIEW_FRIENDS = [
   { name: 'Pixel Pilot', login: 'pixelpilot', seed: 5, liveFor: '0:47:31', game: 'Valorant' },
 ];
 
-const RESET_SENT_MESSAGE =
-  'If that account has an email address, a reset link is on its way. Check your inbox and spam folder.';
+interface PasswordFieldProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder: string;
+  autoComplete: string;
+  disabled: boolean;
+}
 
-function readResetToken() {
-  if (typeof window === 'undefined') return '';
-  return new URLSearchParams(window.location.search).get('reset') || '';
+function PasswordField({ label, value, onChange, placeholder, autoComplete, disabled }: PasswordFieldProps) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <label className="field">
+      <span className="field-label">{label}</span>
+      <div className="password-wrap">
+        <input
+          type={visible ? 'text' : 'password'}
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={placeholder}
+          autoComplete={autoComplete}
+          maxLength={72}
+          disabled={disabled}
+        />
+        <button
+          type="button"
+          className="password-toggle"
+          onClick={() => setVisible((shown) => !shown)}
+          aria-label={visible ? 'Hide password' : 'Show password'}
+          disabled={disabled}
+        >
+          {visible ? <EyeOff size={17} /> : <Eye size={17} />}
+        </button>
+      </div>
+    </label>
+  );
 }
 
 export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
@@ -47,11 +77,10 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
   const [password, setPassword] = useState('');
   const [resetMethod, setResetMethod] = useState<ResetMethod | null>(null);
   const [resetIdentifier, setResetIdentifier] = useState('');
-  const [resetSent, setResetSent] = useState(false);
-  const [resetToken] = useState(readResetToken);
+  const resetToken = new URLSearchParams(window.location.search).get('reset') || '';
+  const [resetNotice, setResetNotice] = useState('');
   const [recoveryCode, setRecoveryCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [avatarSeed, setAvatarSeed] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -61,7 +90,7 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
     setTab(next);
     setResetMethod(null);
     setResetIdentifier('');
-    setResetSent(false);
+    setResetNotice('');
     setRecoveryCode('');
     setNewPassword('');
     setError('');
@@ -70,7 +99,7 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
   const chooseResetMethod = (method: ResetMethod) => {
     if (busy) return;
     setResetMethod(method);
-    setResetSent(false);
+    setResetNotice('');
     setError('');
   };
 
@@ -85,7 +114,7 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
 
     if (resetToken) {
       if (newPassword.length < 8) {
-        setError('New passwords need at least 8 characters.');
+        setError('Passwords need at least 8 characters.');
         return;
       }
       setBusy(true);
@@ -111,13 +140,13 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
         return;
       }
       setBusy(true);
-      setResetSent(false);
+      setResetNotice('');
       try {
-        await api('/auth/password-reset/request', {
+        const result = await api<{ message: string }>('/auth/password-reset/request', {
           method: 'POST',
           body: { identifier: resetIdentifier },
         });
-        setResetSent(true);
+        setResetNotice(result.message);
       } catch (submitError) {
         setError(errorMessage(submitError));
       } finally {
@@ -132,7 +161,7 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
         return;
       }
       if (newPassword.length < 8) {
-        setError('New passwords need at least 8 characters.');
+        setError('Passwords need at least 8 characters.');
         return;
       }
       setBusy(true);
@@ -342,28 +371,14 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
 
           <form className="auth-form" onSubmit={handleSubmit} noValidate>
             {resetToken && (
-              <label className="field">
-                <span className="field-label">New password</span>
-                <div className="password-wrap">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    value={newPassword}
-                    onChange={(event) => setNewPassword(event.target.value)}
-                    placeholder="At least 8 characters"
-                    autoComplete="new-password"
-                    maxLength={72}
-                    disabled={busy}
-                  />
-                  <button
-                    type="button"
-                    className="password-toggle"
-                    onClick={() => setShowPassword((value) => !value)}
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-                  </button>
-                </div>
-              </label>
+              <PasswordField
+                label="New password"
+                value={newPassword}
+                onChange={setNewPassword}
+                placeholder="At least 8 characters"
+                autoComplete="new-password"
+                disabled={busy}
+              />
             )}
 
             {!resetToken && resetMethod === 'email' && (
@@ -416,28 +431,14 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
                     disabled={busy}
                   />
                 </label>
-                <label className="field">
-                  <span className="field-label">New password</span>
-                  <div className="password-wrap">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={newPassword}
-                      onChange={(event) => setNewPassword(event.target.value)}
-                      placeholder="At least 8 characters"
-                      autoComplete="new-password"
-                      maxLength={72}
-                      disabled={busy}
-                    />
-                    <button
-                      type="button"
-                      className="password-toggle"
-                      onClick={() => setShowPassword((value) => !value)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-                    </button>
-                  </div>
-                </label>
+                <PasswordField
+                  label="New password"
+                  value={newPassword}
+                  onChange={setNewPassword}
+                  placeholder="At least 8 characters"
+                  autoComplete="new-password"
+                  disabled={busy}
+                />
               </>
             )}
 
@@ -472,7 +473,7 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
 
                 {tab === 'signup' && (
                   <label className="field">
-                    <span className="field-label">Email for password resets (optional)</span>
+                    <span className="field-label">Email (optional)</span>
                     <input
                       type="email"
                       value={email}
@@ -502,34 +503,20 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
                   />
                 </label>
 
-                <label className="field">
-                  <span className="field-label">Password</span>
-                  <div className="password-wrap">
-                    <input
-                      type={showPassword ? 'text' : 'password'}
-                      value={password}
-                      onChange={(event) => setPassword(event.target.value)}
-                      placeholder={tab === 'signin' ? 'Your password' : 'At least 8 characters'}
-                      autoComplete={tab === 'signin' ? 'current-password' : 'new-password'}
-                      maxLength={72}
-                      disabled={busy}
-                    />
-                    <button
-                      type="button"
-                      className="password-toggle"
-                      onClick={() => setShowPassword((value) => !value)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showPassword ? <EyeOff size={17} /> : <Eye size={17} />}
-                    </button>
-                  </div>
-                </label>
+                <PasswordField
+                  label="Password"
+                  value={password}
+                  onChange={setPassword}
+                  placeholder={tab === 'signin' ? 'Your password' : 'At least 8 characters'}
+                  autoComplete={tab === 'signin' ? 'current-password' : 'new-password'}
+                  disabled={busy}
+                />
               </>
             )}
 
-            {!resetToken && resetMethod === 'email' && resetSent && (
+            {!resetToken && resetMethod === 'email' && resetNotice && (
               <p className="form-notice" role="status">
-                {RESET_SENT_MESSAGE}
+                {resetNotice}
               </p>
             )}
 

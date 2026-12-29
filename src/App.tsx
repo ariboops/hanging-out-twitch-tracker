@@ -441,7 +441,7 @@ export default function App() {
         if (cancelled) return;
         setMeta(metaResponse);
         // A password reset link must open the reset form even when this browser has a session.
-        if (!new URLSearchParams(window.location.search).has('reset')) {
+        if (!new URLSearchParams(window.location.search).get('reset')) {
           try {
             await hydrateSession();
           } catch (error) {
