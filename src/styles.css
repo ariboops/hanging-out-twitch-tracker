@@ -3673,7 +3673,7 @@ body.is-resizing-side * {
   text-transform: uppercase;
 }
 
-.log-streaks-title svg {
+.log-streaks svg {
   color: var(--accent);
 }
 
@@ -3735,10 +3735,6 @@ body.is-resizing-side * {
   color: var(--muted);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-}
-
-.log-streak-list svg {
-  color: var(--accent);
 }
 
 .log-streaks-note {

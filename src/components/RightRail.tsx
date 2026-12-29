@@ -52,6 +52,18 @@ function RailAvatar({ streamer }: { streamer: Streamer }) {
   );
 }
 
+/** Friends with an active stream streak, highest current streak first. */
+function rankedStreaks(streamers: Streamer[]): Streamer[] {
+  return streamers
+    .filter((streamer) => streamer.streamStreak >= 1)
+    .sort(
+      (a, b) =>
+        b.streamStreak - a.streamStreak ||
+        b.streamStreakBest - a.streamStreakBest ||
+        streamerName(a).localeCompare(streamerName(b)),
+    );
+}
+
 export function RecommendCard({ streamers, hangout, now, recommendations, onWatch, onJump }: RecommendCardProps) {
   const total = streamers.length;
   const recommendationSettings = normalizeRecommendationSettings(recommendations);
@@ -195,14 +207,7 @@ function HangoutLogModal({
   };
   const events = data?.events ?? [];
   const retention = data?.retentionDays ?? HISTORY_RETENTION_DAYS;
-  const streamStreaks = [...streamers]
-    .filter((streamer) => streamer.streamStreak >= 1)
-    .sort(
-      (a, b) =>
-        b.streamStreak - a.streamStreak ||
-        b.streamStreakBest - a.streamStreakBest ||
-        streamerName(a).localeCompare(streamerName(b)),
-    );
+  const streamStreaks = rankedStreaks(streamers);
 
   return (
     <Modal
@@ -317,15 +322,7 @@ export function RightRail({
   };
   const topFriend = weeklyRecap.topFriend ? nameFor(weeklyRecap.topFriend) : null;
   const newFriend = weeklyRecap.newFriend ? nameFor(weeklyRecap.newFriend) : null;
-  const topStreak =
-    [...streamers]
-      .filter((streamer) => streamer.streamStreak >= 1)
-      .sort(
-        (a, b) =>
-          b.streamStreak - a.streamStreak ||
-          b.streamStreakBest - a.streamStreakBest ||
-          streamerName(a).localeCompare(streamerName(b)),
-      )[0] ?? null;
+  const topStreak = rankedStreaks(streamers)[0] ?? null;
   const isCalendar = weeklyRecap.range === 'calendar';
   const recapNote = isCalendar ? 'Counts this calendar week (from Monday).' : 'Counts the last 7 days.';
   const startsLabel = weeklyRecap.startsAt
