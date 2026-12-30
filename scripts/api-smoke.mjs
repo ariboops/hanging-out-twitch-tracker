@@ -309,7 +309,7 @@ check(
     res.data.undoneLabel === 'Restored 3 channels' &&
     res.data.streamers.length === 1 &&
     res.data.streamers[0].favorite === false &&
-    res.data.undo === null,
+    Boolean(res.data.undo?.label),
   JSON.stringify({ label: res.data.undoneLabel, streamers: res.data.streamers?.map((streamer) => [streamer.login, streamer.favorite]) }),
 );
 res = await other.call('/watchlist/lunarae/watch', { method: 'POST' });
@@ -350,7 +350,7 @@ check(
     res.data.undoneLabel === 'Watched Luna Rae' &&
     res.data.hangout === null &&
     watchedTarget?.lastVisitedAt === null &&
-    res.data.undo === null,
+    Boolean(res.data.undo?.label),
   JSON.stringify({ label: res.data.undoneLabel, hangout: res.data.hangout }),
 );
 check(
@@ -393,11 +393,15 @@ check(
     res.data.undoneLabel === 'Added Luna Rae to favorites' &&
     undoTarget?.favorite === false &&
     res.data.hangout?.login === 'lunarae' &&
-    res.data.undo === null,
-  JSON.stringify({ label: res.data.undoneLabel, hangout: res.data.hangout }),
+    res.data.undo?.label === 'Watched Luna Rae',
+  JSON.stringify({ label: res.data.undoneLabel, hangout: res.data.hangout, undo: res.data.undo }),
 );
-res = await other.call('/undo', { method: 'POST' });
-check('undo is cleared after one use', res.status === 410);
+res = await other.call('/watchlist');
+check(
+  'undo keeps the earlier step ready after one use',
+  res.status === 200 && res.data.undo?.label === 'Watched Luna Rae',
+  JSON.stringify(res.data.undo),
+);
 
 res = await other.call('/hangout/end', { method: 'POST' });
 check(
@@ -411,7 +415,7 @@ check(
   res.status === 200 &&
     res.data.undoneLabel === 'Ended hangout' &&
     res.data.hangout?.login === 'lunarae' &&
-    res.data.undo === null,
+    res.data.undo?.label === 'Watched Luna Rae',
   JSON.stringify({ label: res.data.undoneLabel, hangout: res.data.hangout }),
 );
 res = await other.call('/watchlist/lunarae', { method: 'DELETE' });
@@ -432,7 +436,7 @@ check(
     res.data.streamers.length === 1 &&
     res.data.hangout?.login === 'lunarae' &&
     restoredTarget?.favorite === false &&
-    res.data.undo === null,
+    res.data.undo?.label === 'Watched Luna Rae',
   JSON.stringify({ label: res.data.undoneLabel, hangout: res.data.hangout }),
 );
 

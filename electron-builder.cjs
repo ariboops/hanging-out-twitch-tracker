@@ -40,6 +40,9 @@ module.exports = {
     'package.json',
   ],
 
+  // Put the friend setup guide in the installed folder beside the app.
+  extraFiles: ['FRIEND-SETUP.md'],
+
   // The embedded server is loaded with a dynamic ESM import. Keeping the app
   // unpacked avoids ESM-in-asar problems and lets the server read its files normally.
   asar: false,

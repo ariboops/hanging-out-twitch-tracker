@@ -41,6 +41,7 @@ const MAX_LOGIN_ATTEMPTS = 12;
 const TWITCH_SYNC_INTERVAL_MS = 20_000;
 const MAX_TEXT_IMPORT = 500;
 const UNDO_WINDOW_MS = 5 * 60 * 1000;
+const MAX_UNDO_STEPS = 10;
 const UPDATE_CACHE_MS = 10 * 60 * 1000;
 const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
@@ -477,12 +478,23 @@ function buildApi(app, store, runtime) {
     runtime.refreshEventSub?.();
   }
 
-  /** Keep one short-lived snapshot per user so the latest watchlist change can be undone. */
+  /** Return one user's active undo stack, dropping expired snapshots first. */
+  function activeUndoStack(userId, now = Date.now()) {
+    const stack = undoSnapshots.get(userId);
+    if (!stack) return null;
+    const active = stack.filter((snapshot) => snapshot.expiresAt > now);
+    if (active.length === 0) {
+      undoSnapshots.delete(userId);
+      return null;
+    }
+    if (active.length !== stack.length) undoSnapshots.set(userId, active);
+    return active;
+  }
+
+  /** Keep the latest short-lived watchlist snapshots per user, up to 10 steps. */
   function rememberUndo(user, label) {
     const now = Date.now();
-    for (const [userId, snapshot] of undoSnapshots) {
-      if (snapshot.expiresAt < now) undoSnapshots.delete(userId);
-    }
+    for (const userId of undoSnapshots.keys()) activeUndoStack(userId, now);
     const snapshot = {
       label,
       watchlist: user.watchlist.map((item) => ({ ...item })),
@@ -490,18 +502,17 @@ function buildApi(app, store, runtime) {
       history: Array.isArray(user.history) ? user.history.map((entry) => ({ ...entry })) : [],
       expiresAt: now + UNDO_WINDOW_MS,
     };
-    undoSnapshots.set(user.id, snapshot);
+    const stack = activeUndoStack(user.id, now) || [];
+    stack.push(snapshot);
+    if (stack.length > MAX_UNDO_STEPS) stack.splice(0, stack.length - MAX_UNDO_STEPS);
+    undoSnapshots.set(user.id, stack);
     return snapshot;
   }
 
   function currentUndo(userId) {
-    const snapshot = undoSnapshots.get(userId);
-    if (!snapshot) return null;
-    if (snapshot.expiresAt <= Date.now()) {
-      undoSnapshots.delete(userId);
-      return null;
-    }
-    return { label: snapshot.label };
+    const stack = activeUndoStack(userId);
+    if (!stack) return null;
+    return { label: stack[stack.length - 1].label };
   }
 
   function liveSyncStatus() {
@@ -1495,12 +1506,13 @@ function buildApi(app, store, runtime) {
   app.post('/api/undo', requireAuth, (req, res, next) => {
     try {
       const user = req.user;
-      const snapshot = undoSnapshots.get(user.id);
-      if (!snapshot || snapshot.expiresAt < Date.now()) {
-        undoSnapshots.delete(user.id);
+      const stack = activeUndoStack(user.id);
+      if (!stack || stack.length === 0) {
         throw httpError(410, 'There is nothing to undo right now.');
       }
-      undoSnapshots.delete(user.id);
+      const snapshot = stack.pop();
+      if (stack.length === 0) undoSnapshots.delete(user.id);
+      else undoSnapshots.set(user.id, stack);
       user.watchlist = snapshot.watchlist.map((item) => ({ ...item }));
       user.hangout = snapshot.hangout ? { ...snapshot.hangout } : null;
       user.history = Array.isArray(snapshot.history) ? snapshot.history.map((entry) => ({ ...entry })) : [];

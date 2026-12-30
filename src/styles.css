@@ -1782,6 +1782,14 @@ select:focus-visible,
   background: rgba(255, 255, 255, 0.1);
 }
 
+.side-undo-note {
+  margin: 6px 4px 0;
+  color: #b6aac9;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
 .hangout-card {
   position: relative;
   display: flex;

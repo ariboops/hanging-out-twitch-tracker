@@ -160,6 +160,7 @@ export function Sidebar({
               <small>{undoLabel || 'Nothing to undo'}</small>
             </span>
           </button>
+          <p className="side-undo-note">Undo steps are not saved. They reset when you quit Hanging Out.</p>
         </section>
 
         <section className="hangout-section" aria-label="Current hangout">

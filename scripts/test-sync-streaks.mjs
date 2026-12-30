@@ -413,6 +413,45 @@ try {
       restoredStreak('cozy_one')?.lastStreamAt === streamTwoStartedAt,
     JSON.stringify({ label: res.data.undoneLabel, streamer: undoneCozy, stored: restoredStreak('cozy_one') }),
   );
+
+  // ---------- Undo stack ----------
+  let lastUndo = null;
+  for (let step = 1; step <= 11; step += 1) {
+    res = await appRequest(base, '/api/watchlist/cozy_one', {
+      method: 'PATCH',
+      body: { nickname: `Undo step ${step}` },
+    });
+    lastUndo = res.data;
+  }
+  check(
+    'the 11th change leaves the latest step ready to undo',
+    res.status === 200 && lastUndo.undo?.label === 'Changed nickname for Undo step 10',
+    JSON.stringify(lastUndo.undo),
+  );
+  const undoLables = [];
+  const undoStatuses = [];
+  for (let step = 0; step < 10; step += 1) {
+    res = await appRequest(base, '/api/undo', { method: 'POST' });
+    undoStatuses.push(res.status);
+    undoLables.push(res.data.undoneLabel);
+    lastUndo = res.data;
+  }
+  check(
+    'undo keeps 10 steps and drops older ones',
+    undoStatuses.every((status) => status === 200) &&
+      undoLables[0] === 'Changed nickname for Undo step 10' &&
+      undoLables[9] === 'Changed nickname for Undo step 1' &&
+      lastUndo.streamers?.find((streamer) => streamer.login === 'cozy_one')?.nickname === 'Undo step 1' &&
+      lastUndo.undo === null,
+    JSON.stringify({
+      undoStatuses,
+      undoLables,
+      nickname: lastUndo.streamers?.find((streamer) => streamer.login === 'cozy_one')?.nickname,
+      undo: lastUndo.undo,
+    }),
+  );
+  res = await appRequest(base, '/api/undo', { method: 'POST' });
+  check('an 11th undo is rejected after the 10-step limit', res.status === 410, `status ${res.status}`);
 } catch (error) {
   failures.push(`unexpected error: ${error.stack || error.message}`);
   console.error('Unexpected test error:', error);

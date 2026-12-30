@@ -98,7 +98,7 @@ let streamers = demo.streamers;
 let weeklyRecap = demo.weeklyRecap;
 let hangout = null;
 let undo = null;
-let snapshot = null;
+const undoStack = [];
 const nicknameRequests = [];
 const registerRequests = [];
 const resetRequests = [];
@@ -136,12 +136,14 @@ function payload() {
 }
 
 function saveSnapshot(label) {
-  snapshot = {
+  undoStack.push({
     label,
     hangout: hangout ? { ...hangout } : null,
     streamers: cloneStreamers(),
     weeklyRecap: { ...weeklyRecap },
-  };
+  });
+  if (undoStack.length > 10) undoStack.splice(0, undoStack.length - 10);
+  return undoStack[undoStack.length - 1];
 }
 
 globalThis.fetch = async (input, init = {}) => {
@@ -171,10 +173,9 @@ globalThis.fetch = async (input, init = {}) => {
     return jsonResponse(200, updateResponse);
   }
   if (url === '/api/undo' && method === 'POST') {
-    if (!snapshot) return jsonResponse(410, { error: 'There is nothing to undo right now.' });
-    const restored = snapshot;
-    snapshot = null;
-    undo = null;
+    if (undoStack.length === 0) return jsonResponse(410, { error: 'There is nothing to undo right now.' });
+    const restored = undoStack.pop();
+    undo = undoStack.length > 0 ? { label: undoStack[undoStack.length - 1].label } : null;
     hangout = restored.hangout;
     streamers = restored.streamers;
     weeklyRecap = restored.weeklyRecap;
@@ -259,7 +260,7 @@ globalThis.fetch = async (input, init = {}) => {
     if (typeof body.nickname === 'string') {
       const nickname = normalizeNickname(body.nickname).slice(0, NICKNAME_MAX);
       nicknameRequests.push({ login, nickname });
-      saveSnapshot(`Changed nickname for ${watched.displayName}`);
+      const snapshot = saveSnapshot(`Changed nickname for ${watched.displayName}`);
       const updated = { ...watched, nickname: nickname || null };
       streamers = streamers.map((streamer, streamerIndex) => (streamerIndex === index ? updated : streamer));
       undo = { label: snapshot.label };
@@ -1136,6 +1137,13 @@ try {
     normalizedText(container.querySelector('.side-undo-btn')),
   );
 
+  check(
+    'the sidebar notes that undo steps do not save across app exits',
+    normalizedText(container.querySelector('.side-undo-note')) ===
+      'Undo steps are not saved. They reset when you quit Hanging Out.',
+    normalizedText(container.querySelector('.side-undo-note')),
+  );
+
   await act(async () => {
     container.querySelector('.side-undo-btn')?.click();
   });
@@ -1265,11 +1273,16 @@ try {
     'Undo to restore the Twitch name',
   );
   check(
-    'Undo restores the Twitch name after a nickname change',
+    'Undo restores the Twitch name after a nickname change and keeps the earlier step ready',
     normalizedText(rowFor(targetLogin)?.querySelector('.streamer-name')) === target.displayName &&
       normalizedText(container.querySelector('.hangout-card .hangout-person-text strong')) === target.displayName &&
-      container.querySelector('.side-undo-btn')?.disabled === true,
-    normalizedText(rowFor(targetLogin)?.querySelector('.streamer-name')),
+      container.querySelector('.side-undo-btn')?.disabled === false &&
+      normalizedText(container.querySelector('.side-undo-btn')).includes('Watched Kettle Nerd'),
+    JSON.stringify({
+      name: normalizedText(rowFor(targetLogin)?.querySelector('.streamer-name')),
+      undoButton: normalizedText(container.querySelector('.side-undo-btn')),
+      disabled: container.querySelector('.side-undo-btn')?.disabled,
+    }),
   );
 
   await act(async () => {
