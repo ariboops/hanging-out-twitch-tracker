@@ -20,7 +20,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
     if (!open) return;
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeRef.current();
+      if (event.key === 'Escape' && !event.defaultPrevented) closeRef.current();
     };
     document.addEventListener('keydown', onKeyDown);
     const focusTimer = window.setTimeout(() => dialogRef.current?.focus(), 0);

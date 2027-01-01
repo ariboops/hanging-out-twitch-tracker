@@ -16,6 +16,7 @@ import { HISTORY_RETENTION_DAYS } from '../../shared/recap.mjs';
 import { recommendStreamers } from '../lib/recommend';
 import type { Hangout, HistoryPayload, RecommendationSettings, Streamer, WeeklyRecap } from '../types';
 import { Modal } from './Modal';
+import { StreakManagerModal, rankedStreaks } from './StreakManagerModal';
 
 interface RecommendCardProps {
   streamers: Streamer[];
@@ -36,6 +37,7 @@ interface RightRailProps {
   onWatch: (login: string) => Promise<void>;
   onJump: (login: string) => void;
   onResetStreak: (login: string) => Promise<void>;
+  onEditStreak: (login: string, current: number, best: number) => Promise<boolean>;
 }
 
 function RailAvatar({ streamer }: { streamer: Streamer }) {
@@ -50,18 +52,6 @@ function RailAvatar({ streamer }: { streamer: Streamer }) {
       />
     </span>
   );
-}
-
-/** Friends with an active stream streak, highest current streak first. */
-function rankedStreaks(streamers: Streamer[]): Streamer[] {
-  return streamers
-    .filter((streamer) => streamer.streamStreak >= 1)
-    .sort(
-      (a, b) =>
-        b.streamStreak - a.streamStreak ||
-        b.streamStreakBest - a.streamStreakBest ||
-        streamerName(a).localeCompare(streamerName(b)),
-    );
 }
 
 export function RecommendCard({ streamers, hangout, now, recommendations, onWatch, onJump }: RecommendCardProps) {
@@ -170,12 +160,10 @@ function HangoutLogModal({
   open,
   onClose,
   streamers,
-  onResetStreak,
 }: {
   open: boolean;
   onClose: () => void;
   streamers: Streamer[];
-  onResetStreak: (login: string) => Promise<void>;
 }) {
   const [data, setData] = useState<HistoryPayload | null>(null);
   const [loading, setLoading] = useState(false);
@@ -207,7 +195,6 @@ function HangoutLogModal({
   };
   const events = data?.events ?? [];
   const retention = data?.retentionDays ?? HISTORY_RETENTION_DAYS;
-  const streamStreaks = rankedStreaks(streamers);
 
   return (
     <Modal
@@ -216,38 +203,6 @@ function HangoutLogModal({
       title="Hangout log"
       subtitle={`Hangouts and visits from the last ${retention} days.`}
     >
-      {streamStreaks.length > 0 && (
-        <div className="log-streaks" aria-label="Stream streaks">
-          <h3 className="log-streaks-title">
-            <Flame size={13} aria-hidden="true" /> Stream streaks
-          </h3>
-          <ul className="log-streak-list">
-            {streamStreaks.map((streamer) => (
-              <li key={streamer.login}>
-                <strong>{streamerName(streamer)}</strong>
-                <span>
-                  <Flame size={11} aria-hidden="true" /> {streamer.streamStreak}{' '}
-                  {streamer.streamStreak === 1 ? 'stream' : 'streams'} in a row
-                  {streamer.streamStreakBest > streamer.streamStreak ? ` · best ${streamer.streamStreakBest}` : ''}
-                </span>
-                <button
-                  type="button"
-                  className="log-streak-reset"
-                  onClick={() => void onResetStreak(streamer.login)}
-                  aria-label={`Reset streak for ${streamerName(streamer)}`}
-                  title="Reset this streak to 0. The best streak stays."
-                >
-                  Reset
-                </button>
-              </li>
-            ))}
-          </ul>
-          <p className="log-streaks-note">
-            Press Watch while a friend is live to count that stream. A stream that ends without Watch resets the streak.
-            Reset sets a streak to 0 by hand and keeps the best run.
-          </p>
-        </div>
-      )}
       {loading ? (
         <p className="log-empty">Opening your log…</p>
       ) : error ? (
@@ -293,6 +248,7 @@ export function RightRail({
   onWatch,
   onJump,
   onResetStreak,
+  onEditStreak,
 }: RightRailProps) {
   const total = streamers.length;
   const favoriteCount = streamers.filter((streamer) => streamer.favorite).length;
@@ -316,6 +272,7 @@ export function RightRail({
   const hasRecommendations = showRecommendations && recommendationSettings.enabled;
   const recapText = `${weeklyRecap.hangouts} ${weeklyRecap.hangouts === 1 ? 'hangout' : 'hangouts'} this week · ${weeklyRecap.friendsVisited} ${weeklyRecap.friendsVisited === 1 ? 'friend' : 'friends'} visited.`;
   const [logOpen, setLogOpen] = useState(false);
+  const [streaksOpen, setStreaksOpen] = useState(false);
   const nameFor = (login: string) => {
     const streamer = streamers.find((candidate) => candidate.login === login);
     return streamer ? streamerName(streamer) : `@${login}`;
@@ -325,6 +282,9 @@ export function RightRail({
   const topStreak = rankedStreaks(streamers)[0] ?? null;
   const isCalendar = weeklyRecap.range === 'calendar';
   const recapNote = isCalendar ? 'Counts this calendar week (from Monday).' : 'Counts the last 7 days.';
+  const recapWindowLabel = isCalendar ? 'this calendar week (from Monday)' : 'the last 7 days';
+  const topFriendTitle = `Most visits in ${recapWindowLabel}. Each Watch press or Mark visited adds one visit. Ties go to the first username alphabetically.`;
+  const newFriendTitle = `The friend whose first saved visit in ${recapWindowLabel} was earliest, not when you added them to your watchlist. Ties go to the first username alphabetically.`;
   const startsLabel = weeklyRecap.startsAt
     ? new Date(weeklyRecap.startsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
     : null;
@@ -406,7 +366,7 @@ export function RightRail({
         {(topFriend || newFriend || topStreak) && (
           <ul className="rail-wrap-list" aria-label="This week's highlights">
             {topFriend && (
-              <li>
+              <li className="rail-wrap-tip" title={topFriendTitle}>
                 <Heart size={12} aria-hidden="true" />
                 <span>
                   Top friend: <strong>{topFriend}</strong>
@@ -414,7 +374,7 @@ export function RightRail({
               </li>
             )}
             {newFriend && (
-              <li>
+              <li className="rail-wrap-tip" title={newFriendTitle}>
                 <Sparkles size={12} aria-hidden="true" />
                 <span>
                   New friend: <strong>{newFriend}</strong>
@@ -436,16 +396,23 @@ export function RightRail({
             )}
           </ul>
         )}
-        <button type="button" className="rail-log-btn" onClick={() => setLogOpen(true)}>
-          <History size={13} aria-hidden="true" /> Open hangout log
-        </button>
+        <div className="rail-card-actions">
+          <button type="button" className="rail-log-btn" onClick={() => setLogOpen(true)}>
+            <History size={13} aria-hidden="true" /> Open hangout log
+          </button>
+          <button type="button" className="rail-streak-btn" onClick={() => setStreaksOpen(true)}>
+            <Flame size={13} aria-hidden="true" /> Manage streaks
+          </button>
+        </div>
       </section>
     </aside>
-    <HangoutLogModal
-      open={logOpen}
-      onClose={() => setLogOpen(false)}
+    <HangoutLogModal open={logOpen} onClose={() => setLogOpen(false)} streamers={streamers} />
+    <StreakManagerModal
+      open={streaksOpen}
+      onClose={() => setStreaksOpen(false)}
       streamers={streamers}
       onResetStreak={onResetStreak}
+      onEditStreak={onEditStreak}
     />
     </>
   );

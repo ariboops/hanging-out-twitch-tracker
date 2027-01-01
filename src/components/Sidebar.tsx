@@ -286,12 +286,6 @@ export function Sidebar({
             </div>
           )}
         </section>
-
-        {hangout && (
-          <p className="sidebar-tip">
-            <span aria-hidden="true">✦</span> Pressing Watch again marks a fresh visit. The timer keeps going while you stay.
-          </p>
-        )}
       </div>
 
       <section className="account-card" aria-label="Your account">

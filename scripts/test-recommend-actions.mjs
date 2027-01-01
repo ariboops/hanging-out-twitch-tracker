@@ -46,6 +46,7 @@ let weeklyRecap = initialRecap;
 let preWatchSnapshot = null;
 const apiCalls = [];
 const apiBodies = [];
+const streakBodies = [];
 
 function jsonResponse(status, data) {
   return new Response(JSON.stringify(data), {
@@ -144,6 +145,17 @@ globalThis.fetch = async (input, init = {}) => {
       weeklyRecap,
     });
   }
+  const editStreakMatch = url.match(/^\/api\/watchlist\/([^/]+)\/streak$/);
+  if (editStreakMatch && method === 'PATCH') {
+    const login = decodeURIComponent(editStreakMatch[1]);
+    const body = JSON.parse(String(init.body || '{}'));
+    streakBodies.push({ url, method, body });
+    const target = streamers.find((streamer) => streamer.login === login);
+    if (!target) return jsonResponse(404, { error: 'Streamer not found.' });
+    target.streamStreak = body.current;
+    target.streamStreakBest = body.best;
+    return jsonResponse(200, { streamer: { ...target }, undo: { label: `Edited streak for ${target.displayName}` } });
+  }
   const resetStreakMatch = url.match(/^\/api\/watchlist\/([^/]+)\/streak\/reset$/);
   if (resetStreakMatch && method === 'POST') {
     const login = decodeURIComponent(resetStreakMatch[1]);
@@ -237,6 +249,19 @@ try {
     wrapHighlights.includes('Top friend: Luna Rae') && wrapHighlights.includes('New friend: Orbit Ollie'),
     JSON.stringify(wrapHighlights),
   );
+  const wrapTips = [...container.querySelectorAll('.rail-wrap-list li')]
+    .filter((item) => item.classList.contains('rail-wrap-tip'))
+    .map((item) => ({ text: (item.textContent ?? '').replace(/\s+/g, ' ').trim(), title: item.getAttribute('title') ?? '' }));
+  const topFriendTip = wrapTips.find((item) => item.text.startsWith('Top friend:'));
+  const newFriendTip = wrapTips.find((item) => item.text.startsWith('New friend:'));
+  check(
+    'Top friend and New friend rows explain their meaning on hover',
+    topFriendTip?.title ===
+      'Most visits in the last 7 days. Each Watch press or Mark visited adds one visit. Ties go to the first username alphabetically.' &&
+      newFriendTip?.title ===
+        'The friend whose first saved visit in the last 7 days was earliest, not when you added them to your watchlist. Ties go to the first username alphabetically.',
+    JSON.stringify({ topFriendTip, newFriendTip }),
+  );
   const logButton = container.querySelector('.rail-log-btn');
   await act(async () => {
     logButton.click();
@@ -254,25 +279,200 @@ try {
       logRows[1].includes('Started a hangout'),
     JSON.stringify(logRows),
   );
+  check(
+    'the hangout log shows events without streak controls',
+    container.querySelector('.streak-manager, .streak-list, .streak-edit, .streak-reset') === null,
+    container.querySelector('.modal-body')?.textContent?.slice(0, 200) ?? '',
+  );
+  await act(async () => {
+    container.querySelector('.modal-close')?.click();
+  });
+  await waitFor(() => !container.querySelector('.modal'), 'the hangout log to close');
+  const streakButton = container.querySelector('.rail-streak-btn');
+  check(
+    'the watchlist snapshot offers a button for the streak manager',
+    Boolean(streakButton) && (streakButton.textContent ?? '').includes('Manage streaks'),
+    streakButton?.textContent ?? '',
+  );
+  await act(async () => {
+    streakButton?.click();
+  });
+  await waitFor(
+    () =>
+      container.querySelector('.modal-head h2')?.textContent === 'Streak manager' &&
+      container.querySelectorAll('.streak-list li').length === 3,
+    'the streak manager',
+  );
   const streakRowFor = (name) =>
-    [...container.querySelectorAll('.log-streak-list li')].find(
+    [...container.querySelectorAll('.streak-list li')].find(
       (row) => row.querySelector('strong')?.textContent === name,
     ) ?? null;
   const streakTextFor = (name) =>
     (streakRowFor(name)?.querySelector('span')?.textContent ?? '').replace(/\s+/g, ' ').trim();
-  const streakNames = [...container.querySelectorAll('.log-streak-list li')].map(
+  const streakNames = [...container.querySelectorAll('.streak-list li')].map(
     (row) => row.querySelector('strong')?.textContent ?? '',
   );
   check(
-    'the hangout log lists stream streaks with a reset button',
+    'the streak manager lists stream streaks with edit and reset buttons',
     streakNames.join(',') === 'Pixel Pilot,Kettle Nerd,Luna Rae' &&
       streakTextFor('Pixel Pilot') === '3 streams in a row · best 5' &&
       streakTextFor('Luna Rae') === '2 streams in a row' &&
-      container.querySelectorAll('.log-streak-reset').length === 3,
+      container.querySelectorAll('.streak-edit').length === 3 &&
+      container.querySelectorAll('.streak-reset').length === 3,
     JSON.stringify({ streakNames, pixel: streakTextFor('Pixel Pilot'), luna: streakTextFor('Luna Rae') }),
   );
+  const setInput = (input, value) => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    setter.call(input, value);
+    input.dispatchEvent(new window.Event('input', { bubbles: true }));
+  };
+  const streakInput = (name, label) =>
+    streakRowFor(name)?.querySelector(`input[aria-label="${label} streak for ${name}"]`) ?? null;
   await act(async () => {
-    streakRowFor('Pixel Pilot').querySelector('.log-streak-reset').click();
+    streakRowFor('Pixel Pilot')?.querySelector('.streak-edit')?.click();
+  });
+  await waitFor(
+    () => Boolean(streakRowFor('Pixel Pilot')?.querySelector('.streak-form')),
+    'the Pixel Pilot streak edit form',
+  );
+  check(
+    'Edit opens a streak form with the current and best counts',
+    streakInput('Pixel Pilot', 'Current')?.value === '3' &&
+      streakInput('Pixel Pilot', 'Best')?.value === '5',
+    JSON.stringify({
+      current: streakInput('Pixel Pilot', 'Current')?.value,
+      best: streakInput('Pixel Pilot', 'Best')?.value,
+    }),
+  );
+  await act(async () => {
+    streakInput('Pixel Pilot', 'Current')?.dispatchEvent(
+      new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+  });
+  await waitFor(
+    () =>
+      !streakRowFor('Pixel Pilot')?.querySelector('.streak-form') &&
+      container.querySelector('.modal-head h2')?.textContent === 'Streak manager',
+    'Escape to cancel the streak edit and keep the manager open',
+  );
+  check(
+    'Escape cancels a streak edit without closing the streak manager',
+    container.querySelector('.modal-head h2')?.textContent === 'Streak manager' &&
+      streakRowFor('Pixel Pilot') !== null &&
+      !streakRowFor('Pixel Pilot')?.querySelector('.streak-form'),
+    JSON.stringify({ title: container.querySelector('.modal-head h2')?.textContent }),
+  );
+  await act(async () => {
+    streakRowFor('Pixel Pilot')?.querySelector('.streak-edit')?.click();
+  });
+  await waitFor(
+    () => Boolean(streakRowFor('Pixel Pilot')?.querySelector('.streak-form')),
+    'the Pixel Pilot streak edit form to reopen',
+  );
+  const editCallsBefore = apiCalls.filter((call) => /^PATCH .*\/streak$/.test(call)).length;
+  await act(async () => {
+    setInput(streakInput('Pixel Pilot', 'Current'), '9');
+    setInput(streakInput('Pixel Pilot', 'Best'), '4');
+  });
+  await act(async () => {
+    streakRowFor('Pixel Pilot')?.querySelector('.streak-save')?.click();
+  });
+  await waitFor(
+    () =>
+      streakRowFor('Pixel Pilot')?.querySelector('.streak-error')?.textContent ===
+      'Best must be at least the current streak.',
+    'the streak edit validation error',
+  );
+  const editCallsAfterInvalid = apiCalls.filter((call) => /^PATCH .*\/streak$/.test(call)).length;
+  check(
+    'the streak form rejects a best count below the current count',
+    editCallsAfterInvalid === editCallsBefore &&
+      streakRowFor('Pixel Pilot')?.querySelector('.streak-error')?.textContent ===
+        'Best must be at least the current streak.',
+    JSON.stringify({
+      calls: editCallsAfterInvalid - editCallsBefore,
+      error: streakRowFor('Pixel Pilot')?.querySelector('.streak-error')?.textContent,
+    }),
+  );
+  await act(async () => {
+    setInput(streakInput('Pixel Pilot', 'Current'), '6');
+    setInput(streakInput('Pixel Pilot', 'Best'), '8');
+  });
+  await act(async () => {
+    streakRowFor('Pixel Pilot')?.querySelector('.streak-save')?.click();
+  });
+  await waitFor(
+    () =>
+      !streakRowFor('Pixel Pilot')?.querySelector('.streak-form') &&
+      streakTextFor('Pixel Pilot') === '6 streams in a row · best 8',
+    'the edited Pixel Pilot streak',
+  );
+  const pixelEditCall = streakBodies.find(
+    (call) => call.url === '/api/watchlist/pixelpilot/streak' && call.method === 'PATCH',
+  );
+  check(
+    'saving a streak sends both counts and updates the row and watchlist badge',
+    pixelEditCall?.body?.current === 6 &&
+      pixelEditCall?.body?.best === 8 &&
+      streakTextFor('Pixel Pilot') === '6 streams in a row · best 8' &&
+      (container.querySelector('.streamer-row[data-login="pixelpilot"] .visit-streak')?.textContent ?? '').trim() === '6',
+    JSON.stringify({
+      body: pixelEditCall?.body,
+      text: streakTextFor('Pixel Pilot'),
+      badge: container.querySelector('.streamer-row[data-login="pixelpilot"] .visit-streak')?.textContent,
+    }),
+  );
+
+  await act(async () => {
+    container.querySelector('.streak-show-all')?.click();
+  });
+  await waitFor(() => Boolean(streakRowFor('Mossy Mic')), 'the zero-streak friend in the all-friends list');
+  check(
+    'Show all friends lists friends without an active streak and lets them edit',
+    streakTextFor('Mossy Mic') === 'No streak yet' &&
+      Boolean(streakRowFor('Mossy Mic')?.querySelector('.streak-edit')) &&
+      !streakRowFor('Mossy Mic')?.querySelector('.streak-reset'),
+    JSON.stringify({ mossy: streakTextFor('Mossy Mic'), rows: [...container.querySelectorAll('.streak-list li')].length }),
+  );
+  await act(async () => {
+    streakRowFor('Mossy Mic')?.querySelector('.streak-edit')?.click();
+  });
+  await waitFor(() => Boolean(streakInput('Mossy Mic', 'Current')), 'the Mossy Mic streak edit form');
+  await act(async () => {
+    setInput(streakInput('Mossy Mic', 'Current'), '2');
+    setInput(streakInput('Mossy Mic', 'Best'), '3');
+  });
+  await act(async () => {
+    streakRowFor('Mossy Mic')?.querySelector('.streak-save')?.click();
+  });
+  await waitFor(
+    () =>
+      !streakRowFor('Mossy Mic')?.querySelector('.streak-form') &&
+      streakTextFor('Mossy Mic') === '2 streams in a row · best 3',
+    'the edited Mossy Mic streak',
+  );
+  const mossyEditCall = streakBodies.find(
+    (call) => call.url === '/api/watchlist/mossy_mic/streak' && call.method === 'PATCH',
+  );
+  check(
+    'editing a zero streak starts it at the new count and shows the badge',
+    mossyEditCall?.body?.current === 2 &&
+      mossyEditCall?.body?.best === 3 &&
+      (container.querySelector('.streamer-row[data-login="mossy_mic"] .visit-streak')?.textContent ?? '').trim() === '2',
+    JSON.stringify({
+      body: mossyEditCall?.body,
+      badge: container.querySelector('.streamer-row[data-login="mossy_mic"] .visit-streak')?.textContent,
+    }),
+  );
+  await act(async () => {
+    container.querySelector('.streak-show-all')?.click();
+  });
+  await waitFor(
+    () => streakRowFor('Nova Craft') === null && streakRowFor('Pixel Pilot') !== null && streakRowFor('Mossy Mic') !== null,
+    'the active streak list after editing',
+  );
+  await act(async () => {
+    streakRowFor('Pixel Pilot').querySelector('.streak-reset').click();
   });
   await waitFor(
     () =>
@@ -288,13 +488,13 @@ try {
       container.querySelector('.streamer-row[data-login="pixelpilot"] .visit-streak') === null,
     JSON.stringify({
       calls: apiCalls.filter((call) => call.includes('/streak/reset')),
-      rows: [...container.querySelectorAll('.log-streak-list li')].map((row) => row.querySelector('strong')?.textContent),
+      rows: [...container.querySelectorAll('.streak-list li')].map((row) => row.querySelector('strong')?.textContent),
     }),
   );
   await act(async () => {
     container.querySelector('.modal-close').click();
   });
-  await waitFor(() => !container.querySelector('.modal'), 'the hangout log to close');
+  await waitFor(() => !container.querySelector('.modal'), 'the streak manager to close');
 
   // View preferences: the selected tab and sort order survive a fresh mount.
   const viewKey = 'hanging-out:watchlist-view:v1';
@@ -886,6 +1086,7 @@ try {
     watchlistVisible: Boolean(container.querySelector('.streamer-row[data-login="mossy_mic"]')),
     recapStillVisible: recapText() === '4 hangouts this week · 6 friends visited.',
     recapNote: container.querySelector('.rail-recap-note')?.textContent ?? '',
+    recapTips: [...container.querySelectorAll('.rail-wrap-tip')].map((item) => item.getAttribute('title') ?? ''),
     savedRecapRange: apiBodies[1]?.body?.recapRange,
     calendarFetchAfterSave:
       apiCalls.lastIndexOf('GET /api/watchlist') > apiCalls.lastIndexOf('PATCH /api/me'),
@@ -904,9 +1105,13 @@ try {
     JSON.stringify(hideState),
   );
   check(
-    'choosing the calendar week saves and updates the recap note',
+    'choosing the calendar week saves and updates the recap note and hover text',
     hideState.savedRecapRange === 'calendar' &&
       hideState.recapNote === 'Counts this calendar week (from Monday).' &&
+      hideState.recapTips.length === 2 &&
+      hideState.recapTips.every(
+        (title) => title.includes('this calendar week (from Monday)') && !title.includes('last 7 days'),
+      ) &&
       hideState.calendarFetchAfterSave,
     JSON.stringify(hideState),
   );

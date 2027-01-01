@@ -16,7 +16,14 @@ import {
   weeklyWrap,
 } from '../shared/recap.mjs';
 import { Store, backfillHistory, createDemoDb, emptyDb } from '../server/store.mjs';
-import { missLiveStream, normalizeStreamStreak, resetStreamStreak, watchLiveStream } from '../shared/streaks.mjs';
+import {
+  editStreamStreak,
+  missLiveStream,
+  normalizeStreamStreak,
+  resetStreamStreak,
+  validateStreakCounts,
+  watchLiveStream,
+} from '../shared/streaks.mjs';
 import { getDemoAccountPayload } from './demo-account-fixture.mjs';
 
 let passed = 0;
@@ -284,6 +291,49 @@ check(
 check(
   'a reset of a missing streak gives zeros',
   resetStreamStreak(undefined).current === 0 && resetStreamStreak(undefined).best === 0,
+);
+const validCounts = validateStreakCounts(10000, 10000);
+check(
+  'valid streak counts pass without an arbitrary cap',
+  !('error' in validCounts) && validCounts.current === 10000 && validCounts.best === 10000,
+  JSON.stringify(validCounts),
+);
+check(
+  'bad streak counts return clear errors',
+  validateStreakCounts(-1, 2).error === 'Streak counts must be whole numbers, 0 or higher.' &&
+    validateStreakCounts(1.5, 2).error === 'Streak counts must be whole numbers, 0 or higher.' &&
+    validateStreakCounts(7, 4).error === 'Best must be at least the current streak.',
+  JSON.stringify([validateStreakCounts(-1, 2), validateStreakCounts(1.5, 2), validateStreakCounts(7, 4)]),
+);
+const editedStreak = editStreamStreak({ current: 3, best: 5, lastStreamAt: streamB }, 4, 7, streamC);
+check(
+  'editing a streak sets both counts and keeps the last counted stream',
+  editedStreak.current === 4 && editedStreak.best === 7 && editedStreak.lastStreamAt === streamB,
+  JSON.stringify(editedStreak),
+);
+const editedFromZero = editStreamStreak({ current: 0, best: 2, lastStreamAt: null }, 2, 4, streamC);
+check(
+  'editing a zero streak starts a current streak with the fallback marker',
+  editedFromZero.current === 2 && editedFromZero.best === 4 && editedFromZero.lastStreamAt === streamC,
+  JSON.stringify(editedFromZero),
+);
+const editedToZero = editStreamStreak({ current: 3, best: 5, lastStreamAt: streamB }, 0, 5, streamC);
+check(
+  'editing current to zero keeps the best run and clears the stream time',
+  editedToZero.current === 0 && editedToZero.best === 5 && editedToZero.lastStreamAt === null,
+  JSON.stringify(editedToZero),
+);
+const liveStart = '2026-12-27T19:00:00.000Z';
+const editedBeforeLive = editStreamStreak({ current: 0, best: 2, lastStreamAt: null }, 3, 3, streamC);
+const watchedAfterEdit = watchLiveStream(editedBeforeLive, liveStart);
+const missedAfterEdit = missLiveStream(editedBeforeLive, liveStart);
+check(
+  'a manual edit does not count a live stream before Watch',
+  editedBeforeLive.current === 3 &&
+    watchedAfterEdit.current === 4 &&
+    missedAfterEdit.current === 0 &&
+    missedAfterEdit.best === 3,
+  JSON.stringify({ edited: editedBeforeLive, watched: watchedAfterEdit, missed: missedAfterEdit }),
 );
 
 // Calendar weeks start Monday 00:00 UTC.

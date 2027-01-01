@@ -18,7 +18,14 @@ import {
   RECAP_RANGES,
   weeklyWrap,
 } from '../shared/recap.mjs';
-import { missLiveStream, normalizeStreamStreak, resetStreamStreak, watchLiveStream } from '../shared/streaks.mjs';
+import {
+  editStreamStreak,
+  missLiveStream,
+  normalizeStreamStreak,
+  resetStreamStreak,
+  validateStreakCounts,
+  watchLiveStream,
+} from '../shared/streaks.mjs';
 import { checkForUpdate, readBakedUpdateFeed, resolveUpdateFeedUrl } from './update.mjs';
 import { createEventSubClient } from './eventsub.mjs';
 import {
@@ -1423,6 +1430,29 @@ function buildApi(app, store, runtime) {
       rememberUndo(user, `Reset streak for ${watchItemLabel(item, channel)}`);
       item.streamStreak = resetStreamStreak(item.streamStreak);
       store.save();
+      res.json({ streamer: serializeStreamer(channel, item), undo: currentUndo(user.id) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.patch('/api/watchlist/:login/streak', requireAuth, (req, res, next) => {
+    try {
+      const login = String(req.params.login || '').toLowerCase();
+      const user = req.user;
+      const item = findItem(user, login);
+      const channel = db().channels[login];
+      if (!item || !channel) throw httpError(404, 'That streamer is not on your watchlist.');
+      const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+      const counts = validateStreakCounts(body.current, body.best);
+      if ('error' in counts) throw httpError(400, counts.error);
+      const { current, best } = counts;
+      const before = normalizeStreamStreak(item.streamStreak);
+      if (before.current !== current || before.best !== best) {
+        rememberUndo(user, `Edited streak for ${watchItemLabel(item, channel)}`);
+        item.streamStreak = editStreamStreak(before, current, best, new Date().toISOString());
+        store.save();
+      }
       res.json({ streamer: serializeStreamer(channel, item), undo: currentUndo(user.id) });
     } catch (error) {
       next(error);

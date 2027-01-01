@@ -42,3 +42,20 @@ export function resetStreamStreak(state) {
   const previous = normalizeStreamStreak(state);
   return { current: 0, best: previous.best, lastStreamAt: null };
 }
+
+/** Check two streak counts for a manual edit. Returns the counts or an error message. */
+export function validateStreakCounts(current, best) {
+  if (!Number.isSafeInteger(current) || current < 0 || !Number.isSafeInteger(best) || best < 0) {
+    return { error: 'Streak counts must be whole numbers, 0 or higher.' };
+  }
+  if (best < current) return { error: 'Best must be at least the current streak.' };
+  return { current, best };
+}
+
+/** Set validated counts by hand. Keeps the last counted stream, or uses a fallback marker when none exists. */
+export function editStreamStreak(state, current, best, fallbackStreamAt = null) {
+  const previous = normalizeStreamStreak(state);
+  const lastStreamAt = current > 0 ? cleanStreamId(previous.lastStreamAt) || cleanStreamId(fallbackStreamAt) : null;
+  if (current > 0 && !lastStreamAt) return { current: 0, best, lastStreamAt: null };
+  return { current, best, lastStreamAt };
+}

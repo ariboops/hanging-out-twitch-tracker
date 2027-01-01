@@ -554,5 +554,43 @@ check(
 res = await demo.call('/watchlist/nobody/streak/reset', { method: 'POST' });
 check('resetting a streak for an unknown streamer returns 404', res.status === 404);
 
+// A streak can be edited by hand to fix counts out of sync with Twitch.
+res = await demo.call('/watchlist/pixelpilot/streak', { method: 'PATCH', body: { current: 6, best: 8 } });
+check(
+  'a stream streak can be edited by hand',
+  res.status === 200 &&
+    res.data.streamer.streamStreak === 6 &&
+    res.data.streamer.streamStreakBest === 8 &&
+    res.data.undo?.label === 'Edited streak for Pixel Pilot',
+  JSON.stringify({ streamer: res.data.streamer, undo: res.data.undo }),
+);
+res = await demo.call('/watchlist');
+check(
+  'an edited streak is saved',
+  res.data.streamers.find((streamer) => streamer.login === 'pixelpilot')?.streamStreak === 6 &&
+    res.data.streamers.find((streamer) => streamer.login === 'pixelpilot')?.streamStreakBest === 8,
+  JSON.stringify(res.data.streamers.find((streamer) => streamer.login === 'pixelpilot')),
+);
+res = await demo.call('/undo', { method: 'POST' });
+const afterEditUndo = res.data.streamers?.find((streamer) => streamer.login === 'pixelpilot');
+check(
+  'undoing a streak edit restores the earlier counts',
+  res.status === 200 &&
+    res.data.undoneLabel === 'Edited streak for Pixel Pilot' &&
+    afterEditUndo?.streamStreak === 0 &&
+    afterEditUndo?.streamStreakBest === 5,
+  JSON.stringify({ undone: res.data.undoneLabel, pixelpilot: afterEditUndo }),
+);
+for (const [label, body] of [
+  ['best below current', { current: 7, best: 4 }],
+  ['a negative count', { current: -1, best: 2 }],
+  ['a decimal count', { current: 1.5, best: 2 }],
+]) {
+  res = await demo.call('/watchlist/pixelpilot/streak', { method: 'PATCH', body });
+  check(`a streak edit with ${label} is rejected`, res.status === 400);
+}
+res = await demo.call('/watchlist/nobody/streak', { method: 'PATCH', body: { current: 1, best: 1 } });
+check('editing a streak for an unknown streamer returns 404', res.status === 404);
+
 console.log(failures === 0 ? '\nAll API checks passed.' : `\n${failures} API check(s) failed.`);
 process.exit(failures === 0 ? 0 : 1);

@@ -680,6 +680,33 @@ export default function App() {
     [handleActionError, pushToast, undoAction],
   );
 
+  const handleEditStreak = useCallback(
+    async (login: string, current: number, best: number) => {
+      lastMutationRef.current = Date.now();
+      try {
+        const response = await api<StreamerResult>(`/watchlist/${encodeURIComponent(login)}/streak`, {
+          method: 'PATCH',
+          body: { current, best },
+        });
+        setStreamers((previous) =>
+          previous.map((streamer) => (streamer.login === login ? response.streamer : streamer)),
+        );
+        lastMutationRef.current = Date.now();
+        setUndo(response.undo);
+        pushToast(
+          `Streak for ${streamerName(response.streamer)} set to ${response.streamer.streamStreak} current and ${response.streamer.streamStreakBest} best.`,
+          'success',
+          response.undo ? undoAction() : undefined,
+        );
+        return true;
+      } catch (error) {
+        handleActionError(error);
+        return false;
+      }
+    },
+    [handleActionError, pushToast, undoAction],
+  );
+
   const handleToggleFavorite = useCallback(
     async (login: string, favorite: boolean) => {
       lastMutationRef.current = Date.now();
@@ -959,6 +986,7 @@ export default function App() {
             onWatch={handleWatch}
             onJump={handleJumpToStreamer}
             onResetStreak={handleResetStreak}
+            onEditStreak={handleEditStreak}
           />
           {!narrowRail && (
             <span id="side-resize-help" className="sr-only">

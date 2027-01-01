@@ -1049,6 +1049,12 @@ try {
   await waitFor(() => Boolean(container.querySelector('.hangout-card')), 'the Current Hangout card');
 
   const card = container.querySelector('.hangout-card');
+  check(
+    'the sidebar no longer shows the old Watch tip',
+    container.querySelector('.sidebar-tip') === null &&
+      !normalizedText(container).includes('Pressing Watch again marks a fresh visit.'),
+    normalizedText(container.querySelector('.sidebar')),
+  );
   const timerBlock = card?.querySelector('.hangout-timer-block');
   const statRows = [...(timerBlock?.children ?? [])].filter((child) => child.classList.contains('hangout-avg'));
   const averageRow = statRows.find(
