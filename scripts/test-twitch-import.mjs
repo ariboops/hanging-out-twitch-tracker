@@ -1448,6 +1448,56 @@ try {
         envMeta.callbackUrl === DESKTOP_CALLBACK_URL,
       JSON.stringify(envMeta),
     );
+    await handle.close();
+    handle = null;
+
+    // Windows editors often save UTF-8 with a BOM or UTF-16. Both must still load every key.
+    delete process.env.TWITCH_CLIENT_ID;
+    delete process.env.TWITCH_CLIENT_SECRET;
+    fs.writeFileSync(configEnvFile, '\uFEFFTWITCH_CLIENT_ID=bom-client-id\r\nTWITCH_CLIENT_SECRET=bom-client-secret\r\n', 'utf8');
+    handle = await startServer({ ...serverOptions, envFile: configEnvFile });
+    const bomMeta = await readJson(await originalFetch(`${DESKTOP_ORIGIN}/api/meta`));
+    check(
+      'config.env saved as UTF-8 with a BOM still turns on live Twitch mode',
+      bomMeta.mode === 'twitch' &&
+        bomMeta.twitchConfigured === true &&
+        process.env.TWITCH_CLIENT_ID === 'bom-client-id' &&
+        process.env.TWITCH_CLIENT_SECRET === 'bom-client-secret',
+      JSON.stringify({ mode: bomMeta.mode, configured: bomMeta.twitchConfigured, id: process.env.TWITCH_CLIENT_ID }),
+    );
+    await handle.close();
+    handle = null;
+
+    delete process.env.TWITCH_CLIENT_ID;
+    delete process.env.TWITCH_CLIENT_SECRET;
+    const utf16Config = Buffer.concat([
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from('TWITCH_CLIENT_ID=utf16-client-id\r\nTWITCH_CLIENT_SECRET=utf16-client-secret\r\n', 'utf16le'),
+    ]);
+    fs.writeFileSync(configEnvFile, utf16Config);
+    handle = await startServer({ ...serverOptions, envFile: configEnvFile });
+    const utf16Meta = await readJson(await originalFetch(`${DESKTOP_ORIGIN}/api/meta`));
+    check(
+      'config.env saved as UTF-16 still turns on live Twitch mode',
+      utf16Meta.mode === 'twitch' &&
+        utf16Meta.twitchConfigured === true &&
+        process.env.TWITCH_CLIENT_ID === 'utf16-client-id' &&
+        process.env.TWITCH_CLIENT_SECRET === 'utf16-client-secret',
+      JSON.stringify({ mode: utf16Meta.mode, configured: utf16Meta.twitchConfigured, id: process.env.TWITCH_CLIENT_ID }),
+    );
+    await handle.close();
+    handle = null;
+
+    process.env.TWITCH_CLIENT_ID = 'host-client-id';
+    process.env.TWITCH_CLIENT_SECRET = 'host-client-secret';
+    fs.writeFileSync(configEnvFile, 'TWITCH_CLIENT_ID=file-client-id\nTWITCH_CLIENT_SECRET=file-client-secret\n');
+    handle = await startServer({ ...serverOptions, envFile: configEnvFile });
+    const hostMeta = await readJson(await originalFetch(`${DESKTOP_ORIGIN}/api/meta`));
+    check(
+      'host environment keys win over config.env',
+      hostMeta.mode === 'twitch' && process.env.TWITCH_CLIENT_ID === 'host-client-id' && process.env.TWITCH_CLIENT_SECRET === 'host-client-secret',
+      process.env.TWITCH_CLIENT_ID,
+    );
   } finally {
     if (webHandle) await webHandle.close();
     fs.rmSync(webDataDir, { recursive: true, force: true });

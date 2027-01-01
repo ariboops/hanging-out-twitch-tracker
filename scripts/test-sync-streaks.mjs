@@ -452,6 +452,80 @@ try {
   );
   res = await appRequest(base, '/api/undo', { method: 'POST' });
   check('an 11th undo is rejected after the 10-step limit', res.status === 410, `status ${res.status}`);
+
+  // ---------- Channels added before Twitch keys switch to real live data ----------
+  await handle.close();
+  handle = null;
+  const switchDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ho-demo-switch-test-'));
+  let switchHandle = null;
+  try {
+    delete process.env.TWITCH_CLIENT_ID;
+    delete process.env.TWITCH_CLIENT_SECRET;
+    cookie = '';
+    switchHandle = await startServer({ dev: false, port: 0, host: '127.0.0.1', dataDir: switchDir });
+    const demoBase = switchHandle.url;
+    res = await appRequest(demoBase, '/api/meta');
+    check(
+      'a server without Twitch keys starts in demo mode',
+      res.status === 200 && res.data.mode === 'demo',
+      JSON.stringify(res.data),
+    );
+    res = await appRequest(demoBase, '/api/auth/register', {
+      method: 'POST',
+      body: { username: 'late_keys', displayName: 'Late Keys', password: 'super-secret-123', avatarSeed: 1 },
+    });
+    check('a real account can register before Twitch keys are added', res.status === 201 && cookie.length > 0, `status ${res.status}`);
+    res = await appRequest(demoBase, '/api/watchlist', { method: 'POST', body: { channel: 'cozy_one' } });
+    check(
+      'a channel added without Twitch keys is stored as a demo placeholder',
+      res.status === 201 && switchHandle.store.data.channels.cozy_one?.isDemo === true,
+      JSON.stringify({ status: res.status, channel: switchHandle.store.data.channels.cozy_one }),
+    );
+    res = await appRequest(demoBase, '/api/auth/demo', { method: 'POST' });
+    const demoCookie = cookie;
+    check('the demo account can sign in while in demo mode', res.status === 200 && demoCookie.startsWith('ho_session='), `status ${res.status}`);
+    await switchHandle.close();
+    switchHandle = null;
+
+    process.env.TWITCH_CLIENT_ID = 'sync-test-client-id';
+    process.env.TWITCH_CLIENT_SECRET = 'sync-test-client-secret';
+    cookie = '';
+    switchHandle = await startServer({ dev: false, port: 0, host: '127.0.0.1', dataDir: switchDir });
+    const realBase = switchHandle.url;
+    res = await appRequest(realBase, '/api/meta');
+    check(
+      'the same data folder starts in Twitch mode after keys are added',
+      res.status === 200 && res.data.mode === 'twitch' && res.data.twitchConfigured === true,
+      JSON.stringify(res.data),
+    );
+    cookie = demoCookie;
+    res = await appRequest(realBase, '/api/watchlist');
+    check('a demo account session is signed out when Twitch keys are added', res.status === 401, `status ${res.status}`);
+    cookie = '';
+    res = await appRequest(realBase, '/api/auth/login', {
+      method: 'POST',
+      body: { username: 'late_keys', password: 'super-secret-123' },
+    });
+    check('a real account can sign in to the Twitch-mode server', res.status === 200 && cookie.length > 0, `status ${res.status}`);
+
+    setStreams(streamThreeStartedAt, ['cozy_one']);
+    res = await appRequest(realBase, '/api/sync', { method: 'POST' });
+    const upgraded = res.data.streamers?.find((streamer) => streamer.login === 'cozy_one');
+    const upgradedChannel = switchHandle.store.data.channels.cozy_one;
+    check(
+      'a channel added in demo mode shows real Twitch live data after keys are added',
+      res.status === 200 &&
+        upgraded?.isLive === true &&
+        upgraded?.liveStartedAt === streamThreeStartedAt &&
+        upgradedChannel?.isDemo === false &&
+        upgradedChannel?.twitchId === 'tw-1' &&
+        upgradedChannel?.displayName === 'Cozy One',
+      JSON.stringify({ status: res.status, streamer: upgraded, channel: upgradedChannel }),
+    );
+  } finally {
+    if (switchHandle) await switchHandle.close();
+    fs.rmSync(switchDir, { recursive: true, force: true });
+  }
 } catch (error) {
   failures.push(`unexpected error: ${error.stack || error.message}`);
   console.error('Unexpected test error:', error);

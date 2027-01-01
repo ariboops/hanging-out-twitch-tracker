@@ -4,6 +4,7 @@ import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { parseEnv } from 'node:util';
 import bcrypt from 'bcryptjs';
 import { Store, createDemoDb, emptyDb } from './store.mjs';
 import { makeAvatar, AVATAR_SEED_COUNT } from '../shared/avatars.mjs';
@@ -81,12 +82,29 @@ function normalizeEmail(value) {
 const USERNAME_RE = /^[a-zA-Z0-9_]{3,20}$/;
 const DISPLAY_NAME_MAX = 40;
 
+/** Read a config file as text, accepting UTF-8 with or without a BOM and UTF-16 with a BOM. */
+function readEnvFileText(envFile) {
+  const buffer = fs.readFileSync(envFile);
+  if (buffer.length >= 2 && buffer[0] === 0xff && buffer[1] === 0xfe) {
+    return buffer.subarray(2).toString('utf16le');
+  }
+  if (buffer.length >= 2 && buffer[0] === 0xfe && buffer[1] === 0xff) {
+    const body = Buffer.from(buffer.subarray(2));
+    body.swap16();
+    return body.toString('utf16le');
+  }
+  return buffer.toString('utf8').replace(/^\uFEFF/, '');
+}
+
 function loadEnvFile(envFile) {
   if (!envFile || !fs.existsSync(envFile)) return;
-  if (typeof process.loadEnvFile !== 'function') return;
   try {
-    // Existing environment variables take precedence over values in the file.
-    process.loadEnvFile(envFile);
+    // Parse the text directly so a BOM or UTF-16 save (common on Windows) still loads every key.
+    const values = parseEnv(readEnvFileText(envFile));
+    for (const [key, value] of Object.entries(values)) {
+      // Variables already set in the host environment take precedence, as with process.loadEnvFile.
+      if (process.env[key] === undefined) process.env[key] = value;
+    }
   } catch (error) {
     console.warn(`Could not load ${path.basename(envFile)}:`, error.message);
   }
@@ -354,7 +372,10 @@ function buildApi(app, store, runtime) {
       store.save();
       return null;
     }
-    return db().users.find((user) => user.id === session.userId) || null;
+    const user = db().users.find((candidate) => candidate.id === session.userId) || null;
+    // Demo accounts are only for demo mode. Once Twitch keys are active, require a real sign-in.
+    if (!user || (user.isDemo && mode() === 'twitch')) return null;
+    return user;
   }
 
   function requireAuth(req, res, next) {
@@ -582,21 +603,50 @@ function buildApi(app, store, runtime) {
       // Only refresh channels that are still on someone's watchlist. Removed channels stay cached
       // in the store, but they should not keep using Twitch requests.
       const watchedLogins = new Set();
+      const realUserLogins = new Set();
       for (const user of db().users) {
         for (const item of user.watchlist) watchedLogins.add(item.login);
+        if (!user.isDemo) {
+          for (const item of user.watchlist) realUserLogins.add(item.login);
+        }
       }
+      let changed = false;
+
+      // Channels added while the app had no Twitch keys are stored as demo placeholders.
+      // Once keys are added, turn them into real channels so live refresh starts working.
+      const staleDemoLogins = [...realUserLogins].filter((login) => db().channels[login]?.isDemo);
+      let upgradedDemoChannels = false;
+      if (staleDemoLogins.length > 0) {
+        const profiles = await twitch.fetchUsersByLogins(staleDemoLogins);
+        for (const login of staleDemoLogins) {
+          const previous = db().channels[login];
+          const profile = profiles.get(login.toLowerCase());
+          const displayName = profile?.display_name || previous?.displayName || login;
+          const channel = newChannel(login, { displayName });
+          if (profile) {
+            channel.twitchId = profile.id;
+            channel.displayName = displayName;
+            channel.avatarUrl = profile.profile_image_url || channel.avatarUrl;
+          }
+          db().channels[login] = channel;
+        }
+        changed = true;
+        upgradedDemoChannels = true;
+      }
+
       const realChannels = Object.values(db().channels).filter(
         (channel) => !channel.isDemo && watchedLogins.has(channel.login),
       );
       if (realChannels.length === 0) {
         runtime.lastTwitchSyncAt = Date.now();
         runtime.twitchSyncError = null;
+        if (changed) store.save();
+        if (upgradedDemoChannels) refreshLiveSubscriptions();
         return;
       }
       const logins = realChannels.map((channel) => channel.login);
       const streamMap = await twitch.fetchLiveStreams(logins);
       const nowMs = Date.now();
-      let changed = false;
       let liveChanged = false;
       let streaksChanged = false;
       for (const channel of realChannels) {
@@ -609,6 +659,7 @@ function buildApi(app, store, runtime) {
       runtime.lastTwitchSyncAt = nowMs;
       runtime.twitchSyncError = null;
       if (changed || streaksChanged) store.save();
+      if (upgradedDemoChannels) refreshLiveSubscriptions();
       // Push only real live transitions. Repeated refreshes stay quiet, so clients do not loop.
       if (liveChanged) runtime.broadcastLiveChanged?.();
     })();
