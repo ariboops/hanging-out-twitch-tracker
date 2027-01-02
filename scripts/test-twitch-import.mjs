@@ -1469,7 +1469,7 @@ try {
     const configEnvFile = path.join(webDataDir, 'config.env');
     fs.writeFileSync(configEnvFile, 'TWITCH_CLIENT_ID=envfile-client-id\nTWITCH_CLIENT_SECRET=envfile-client-secret\n');
     handle = await startServer({ ...serverOptions, envFile: configEnvFile });
-    const envMeta = await readJson(await originalFetch(`${DESKTOP_ORIGIN}/api/meta?origin=${encodeURIComponent('https://attacker.example')}`));
+    const envMeta = await readJson(await appRequest(`/api/meta?origin=${encodeURIComponent('https://attacker.example')}`));
     check(
       'desktop config.env loads Twitch keys and exposes its file path',
       envMeta.mode === 'twitch' &&
@@ -1489,7 +1489,7 @@ try {
     delete process.env.TWITCH_CLIENT_SECRET;
     fs.writeFileSync(configEnvFile, '\uFEFFTWITCH_CLIENT_ID=bom-client-id\r\nTWITCH_CLIENT_SECRET=bom-client-secret\r\n', 'utf8');
     handle = await startServer({ ...serverOptions, envFile: configEnvFile });
-    const bomMeta = await readJson(await originalFetch(`${DESKTOP_ORIGIN}/api/meta`));
+    const bomMeta = await readJson(await appRequest('/api/meta'));
     check(
       'config.env saved as UTF-8 with a BOM still turns on live Twitch mode',
       bomMeta.mode === 'twitch' &&
@@ -1509,7 +1509,7 @@ try {
     ]);
     fs.writeFileSync(configEnvFile, utf16Config);
     handle = await startServer({ ...serverOptions, envFile: configEnvFile });
-    const utf16Meta = await readJson(await originalFetch(`${DESKTOP_ORIGIN}/api/meta`));
+    const utf16Meta = await readJson(await appRequest('/api/meta'));
     check(
       'config.env saved as UTF-16 still turns on live Twitch mode',
       utf16Meta.mode === 'twitch' &&
@@ -1525,7 +1525,7 @@ try {
     process.env.TWITCH_CLIENT_SECRET = 'host-client-secret';
     fs.writeFileSync(configEnvFile, 'TWITCH_CLIENT_ID=file-client-id\nTWITCH_CLIENT_SECRET=file-client-secret\n');
     handle = await startServer({ ...serverOptions, envFile: configEnvFile });
-    const hostMeta = await readJson(await originalFetch(`${DESKTOP_ORIGIN}/api/meta`));
+    const hostMeta = await readJson(await appRequest('/api/meta'));
     check(
       'host environment keys win over config.env',
       hostMeta.mode === 'twitch' && process.env.TWITCH_CLIENT_ID === 'host-client-id' && process.env.TWITCH_CLIENT_SECRET === 'host-client-secret',
@@ -1538,7 +1538,7 @@ try {
     delete process.env.TWITCH_CLIENT_SECRET;
     const missingConfigFile = path.join(webDataDir, 'missing-config.env');
     handle = await startServer({ ...serverOptions, envFile: missingConfigFile });
-    const missingMeta = await readJson(await originalFetch(`${DESKTOP_ORIGIN}/api/meta`));
+    const missingMeta = await readJson(await appRequest('/api/meta'));
     check(
       'a missing config.env is reported as not found with both keys missing',
       missingMeta.mode === 'demo' &&
@@ -1550,7 +1550,7 @@ try {
       JSON.stringify(missingMeta),
     );
     fs.writeFileSync(missingConfigFile, '');
-    const liveMeta = await readJson(await originalFetch(`${DESKTOP_ORIGIN}/api/meta`));
+    const liveMeta = await readJson(await appRequest('/api/meta'));
     check(
       'a created config.env is found without restarting the server',
       liveMeta.configFileFound === true &&
@@ -1563,7 +1563,7 @@ try {
 
     fs.writeFileSync(configEnvFile, 'TWITCH_CLIENT_ID=only-client-id\n');
     handle = await startServer({ ...serverOptions, envFile: configEnvFile });
-    const partialMeta = await readJson(await originalFetch(`${DESKTOP_ORIGIN}/api/meta`));
+    const partialMeta = await readJson(await appRequest('/api/meta'));
     check(
       'a config.env with one key reports which key was read',
       partialMeta.mode === 'demo' &&
