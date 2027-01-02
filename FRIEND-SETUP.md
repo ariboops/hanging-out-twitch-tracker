@@ -48,7 +48,7 @@ TWITCH_CLIENT_SECRET=your_client_secret
 
 Replace `your_client_id` and `your_client_secret` with the values from your Twitch app. Do not use quotes. Save the file.
 
-Closing the window only hides the app in the tray. Right-click the Hanging Out tray icon and select **Quit**, then open the app again. Sign in, select **Import** in the sidebar, and select **Connect Twitch and import**. Approve access on Twitch.
+Closing the window only hides the app in the tray. Right-click the Hanging Out tray icon and select **Quit**, then open the app again. Sign in, open **Settings**, and look at the **Twitch key check** at the top. It shows **Ready** when `config.env` is found and both keys are read. Then select **Import** in the sidebar, and select **Connect Twitch and import**. Approve access on Twitch.
 
 If Twitch shows a redirect URL error, compare the URL in your Twitch app with the address in the Import window. Every character must match, including `http`, `localhost`, port `43117`, and the path. Do not add a trailing slash.
 
