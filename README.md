@@ -23,7 +23,7 @@ Sending Hanging Out to a friend? Share these steps. The same guide is in [FRIEND
 
 If the file for your system is not on the release page yet, check again later. The macOS DMG can arrive after the Windows and Linux files.
 
-Official release builds are code-signed, and the macOS app is notarized. Windows SmartScreen can still show a warning for a new app or publisher. If macOS still blocks the app, right-click Hanging Out and select **Open**, or use **System Settings > Privacy & Security > Open Anyway**. Download the files only from the release page.
+Release builds are code-signed and notarized when the signing secrets are set. Without them, the installers are unsigned. Windows SmartScreen can show a warning for a new app or publisher. If macOS blocks the app, right-click Hanging Out and select **Open**, or use **System Settings > Privacy & Security > Open Anyway**. Download the files only from the release page.
 
 The app runs in demo mode until you add Twitch keys. To use live Twitch data and import the channels you follow, continue below.
 
@@ -108,7 +108,7 @@ Download the latest installers from [GitHub Releases](https://github.com/ariboop
 - **macOS:** `HangingOut-<version>-universal.dmg`. Open the disk image and drag Hanging Out to Applications. It runs on Apple silicon and Intel Macs.
 - **Linux:** `HangingOut-<version>-x86_64.AppImage` or the Debian package `hanging-out_<version>_amd64.deb`. Make the AppImage executable before you run it.
 
-Official release installers are code-signed, and the macOS app and DMG are notarized and stapled. Windows SmartScreen can still show a security warning for a new app or publisher until the certificate builds a reputation. If macOS still blocks the first open of the app, right-click the app and choose Open, or use System Settings > Privacy & Security > Open Anyway.
+Release installers are code-signed when the build has signing secrets, and the macOS app and DMG are notarized and stapled when notarization secrets are set. Without those secrets, the installers are unsigned. Windows SmartScreen can still show a security warning for a new app or publisher until the certificate builds a reputation. If macOS still blocks the first open of the app, right-click the app and choose Open, or use System Settings > Privacy & Security > Open Anyway.
 
 ## Features
 
@@ -221,7 +221,7 @@ Build output goes to `release/`, which git ignores.
 
 `npm run dist:win` also runs on Linux without Wine. It uses electron-builder's own extractor to make the uninstaller, then removes older installer files from `release/`.
 
-Signing is optional for local builds. Unsigned builds work for testing and personal use. When signing credentials are set, the build fails if signing cannot complete instead of making an unsigned installer. Partial credentials also stop the build with an error. On macOS, notarization runs when notarization credentials are set; a signed build without them is not notarized.
+Signing is optional, including for tagged releases. Unsigned builds work for testing and personal use. When signing credentials are set, the build fails if signing cannot complete instead of making an unsigned installer. Partial credentials also stop the build with an error. On macOS, notarization runs when notarization credentials are set; a signed build without them is not notarized.
 
 - **Windows:** Set `WIN_CSC_LINK` (a base64 `.pfx`, a file path, or an HTTPS URL) and `WIN_CSC_KEY_PASSWORD` (or `CSC_LINK` and `CSC_KEY_PASSWORD`). The app and NSIS installer are signed with SHA-256 and an RFC 3161 timestamp.
 - **macOS:** Set `CSC_LINK` (a base64 `.p12` with a Developer ID Application certificate and private key) and `CSC_KEY_PASSWORD`, or `CSC_NAME` for a certificate already in a keychain. Hardened runtime and Electron's default entitlements are used. `scripts/notarize-mac.cjs` notarizes and staples the app and the DMG, with retries for temporary Apple service errors. Notarization needs one of these sets:
@@ -254,7 +254,7 @@ Signing secrets for installer builds:
 | `APPLE_APP_SPECIFIC_PASSWORD` | macOS | App-specific password for notarization |
 | `APPLE_TEAM_ID` | macOS | Apple Developer team ID |
 
-Tagged `v*` release builds fail if these secrets are missing or incomplete. Manual runs from a branch still build unsigned or ad-hoc when the secrets are not set. The workflow verifies the Windows installer signature and the timestamp, then checks the macOS signature, hardened runtime, Gatekeeper assessment, and stapled app and DMG tickets. The release upload waits for the release and retries failed uploads.
+When these secrets are missing, tagged `v*` and manual builds stay unsigned (Windows and Linux) or ad-hoc signed (macOS). Partial secrets fail the build. When the secrets are set, the workflow verifies the Windows installer signature and the timestamp, then checks the macOS signature, hardened runtime, Gatekeeper assessment, and stapled app and DMG tickets. The release upload waits for the release and retries failed uploads.
 
 ## Tests
 

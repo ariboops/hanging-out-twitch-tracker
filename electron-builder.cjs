@@ -2,8 +2,7 @@
 // Build with: npm run dist:win, npm run dist:mac, or npm run dist:linux.
 // On Linux, dist:win uses scripts/build-win-installer.mjs (UninstallerReader fallback; no Wine needed).
 //
-// Signing is optional for local builds; builds stay unsigned/ad-hoc when no
-// certificate is set. When credentials are present, signing is required and a
+// Signing is optional; builds stay unsigned/ad-hoc when no certificate is set. When credentials are present, signing is required and a
 // bad/missing certificate fails the build instead of silently producing an
 // unsigned installer.
 // - Windows: set WIN_CSC_LINK (base64 .pfx, file path, or URL) and
