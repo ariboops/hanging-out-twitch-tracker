@@ -99,6 +99,7 @@ let weeklyRecap = demo.weeklyRecap;
 let hangout = null;
 let lurks = [null, null];
 let undo = null;
+const countedStreams = new Map();
 const undoStack = [];
 const nicknameRequests = [];
 const registerRequests = [];
@@ -249,6 +250,16 @@ globalThis.fetch = async (input, init = {}) => {
       weeklyRecap,
     });
   }
+  const countLurkStream = (streamer) => {
+    if (!streamer.isLive || countedStreams.get(streamer.login) === streamer.liveStartedAt) return streamer;
+    countedStreams.set(streamer.login, streamer.liveStartedAt);
+    const current = (streamer.streamStreak ?? 0) + 1;
+    return {
+      ...streamer,
+      streamStreak: current,
+      streamStreakBest: Math.max(streamer.streamStreakBest ?? 0, current),
+    };
+  };
   const lurkMatch = url.match(/^\/api\/watchlist\/([^/]+)\/lurk$/);
   if (lurkMatch && method === 'POST') {
     const login = decodeURIComponent(lurkMatch[1]);
@@ -261,8 +272,12 @@ globalThis.fetch = async (input, init = {}) => {
     }
     const existingSlot = lurks.findIndex((lurk) => lurk?.login === login);
     if (existingSlot >= 0) {
+      const streakUpdated = countLurkStream(lurked);
+      if (streakUpdated !== lurked) {
+        streamers = streamers.map((streamer, streamerIndex) => (streamerIndex === index ? streakUpdated : streamer));
+      }
       return jsonResponse(200, {
-        streamer: lurked,
+        streamer: streakUpdated,
         lurks,
         lurkSlot: existingSlot + 1,
         alreadyLurking: true,
@@ -285,7 +300,7 @@ globalThis.fetch = async (input, init = {}) => {
     if (slot < 0) return jsonResponse(409, { error: 'Both lurk slots are full. End one lurk first.' });
     saveSnapshot(`Lurked on ${lurked.displayName}`);
     const at = new Date().toISOString();
-    const updated = { ...lurked, lastLurkedAt: at };
+    const updated = countLurkStream({ ...lurked, lastLurkedAt: at });
     streamers = streamers.map((streamer, streamerIndex) => (streamerIndex === index ? updated : streamer));
     lurks = lurks.map((lurk) => (lurk ? { ...lurk } : null));
     lurks[slot] = { login, startedAt: at };
@@ -536,6 +551,124 @@ try {
       missingFileText.includes('Save both keys in C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env, then restart Hanging Out.'),
     missingFileText.slice(0, 600),
   );
+  check(
+    'the desktop key check shows help and sample actions when config.env is missing',
+    missingFileText.includes('Get both keys from your app on the Twitch Developer site.') &&
+      missingFileText.includes('Open config folder') &&
+      missingFileText.includes('Create sample file') &&
+      missingFileText.includes('Twitch apps page'),
+    missingFileText.slice(0, 800),
+  );
+  check(
+    'the desktop key check hides the sample button when config.env exists and hides help when keys are ready',
+    partialSettingsText.includes('Open config folder') &&
+      partialSettingsText.includes('Twitch apps page') &&
+      !partialSettingsText.includes('Create sample file') &&
+      !readySettingsText.includes('Open config folder') &&
+      !readySettingsText.includes('Create sample file'),
+    JSON.stringify({ partial: partialSettingsText.slice(0, 700), ready: readySettingsText.slice(0, 300) }),
+  );
+
+  // Desktop key-check help calls the Electron bridge for the config folder, sample file and Twitch apps page.
+  const helpContainer = document.createElement('div');
+  document.body.appendChild(helpContainer);
+  const helpRoot = createRoot(helpContainer);
+  const helpCalls = { folders: 0, samples: 0, refreshes: 0, urls: [] };
+  const previousDesktop = window.desktop;
+  window.desktop = {
+    isDesktop: true,
+    openConfigFolder: async () => {
+      helpCalls.folders += 1;
+      return { ok: true, path: 'C:\\Users\\friend\\AppData\\Roaming\\Hanging Out' };
+    },
+    createSampleConfig: async () => {
+      helpCalls.samples += 1;
+      return { ok: true, created: true, path: 'C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env' };
+    },
+    openExternal: (url) => helpCalls.urls.push(url),
+  };
+  try {
+    await act(async () => {
+      helpRoot.render(
+        React.createElement(SettingsModal, {
+          open: true,
+          onClose: () => {},
+          meta: {
+            mode: 'demo',
+            twitchConfigured: false,
+            twitchClientIdRead: false,
+            twitchClientSecretRead: false,
+            configFileFound: false,
+            configFile: 'C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env',
+            demoAvailable: true,
+            desktop: true,
+            emailResetAvailable: false,
+            callbackUrl: 'http://localhost/api/twitch/import/callback',
+          },
+          user: demo.user,
+          mode: 'demo',
+          systemTheme: SYSTEM_LIGHT_THEME,
+          onThemePreview: () => {},
+          onUpdated: () => {},
+          onDemoData: () => {},
+          onMetaRefresh: async () => {
+            helpCalls.refreshes += 1;
+          },
+          onOpenImport: () => {},
+          pushToast: () => {},
+        }),
+      );
+    });
+    const helpButton = (label) =>
+      [...helpContainer.querySelectorAll('.key-check button')].find(
+        (button) => normalizedText(button) === label,
+      );
+    await act(async () => {
+      helpButton('Open config folder')?.click();
+    });
+    await waitFor(() => helpCalls.folders === 1, 'the open config folder action');
+    await act(async () => {
+      helpButton('Create sample file')?.click();
+    });
+    await waitFor(
+      () =>
+        normalizedText(helpContainer.querySelector('.key-check-help-status')) === 'Sample config.env created.' &&
+        helpCalls.refreshes === 1,
+      'the sample config confirmation',
+    );
+    const helpText = normalizedText(helpContainer.querySelector('.key-check'));
+    const sampleStatus = normalizedText(helpContainer.querySelector('.key-check-help-status'));
+    const foundRow = helpContainer.querySelector('.key-check-row');
+    const foundRowText = {
+      label: normalizedText(foundRow?.querySelector('.key-check-label')),
+      value: normalizedText(foundRow?.querySelector('.key-check-value')),
+    };
+    await act(async () => {
+      helpButton('Twitch apps page')?.click();
+    });
+    check(
+      'the key check help opens the folder and Twitch apps page and creates a sample config',
+      helpCalls.folders === 1 &&
+        helpCalls.samples === 1 &&
+        helpCalls.refreshes === 1 &&
+        JSON.stringify(helpCalls.urls) === JSON.stringify(['https://dev.twitch.tv/console/apps']) &&
+        foundRowText.label === 'config.env' &&
+        foundRowText.value === 'Found' &&
+        helpText.includes(
+          'Sample config.env created. Add both keys in C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env, save it, then restart Hanging Out.',
+        ) &&
+        sampleStatus === 'Sample config.env created.' &&
+        !helpButton('Create sample file'),
+      JSON.stringify({ calls: helpCalls, foundRowText, sampleStatus, text: helpText }),
+    );
+  } finally {
+    await act(async () => {
+      helpRoot.unmount();
+    });
+    helpContainer.remove();
+    if (previousDesktop === undefined) delete window.desktop;
+    else window.desktop = previousDesktop;
+  }
 
   // The signup form shares the avatar picker and sends the chosen seed when creating an account.
   const signupContainer = document.createElement('div');
@@ -1589,6 +1722,61 @@ try {
       settingsKeyRows.some((row) => row.label === 'TWITCH_CLIENT_SECRET' && row.value === 'Missing'),
     JSON.stringify({ firstClass: container.querySelector('.settings-form')?.firstElementChild?.className, rows: settingsKeyRows }),
   );
+  const settingsNav = () => container.querySelector('.modal .settings-nav');
+  const settingsNavItems = () => [...(settingsNav()?.querySelectorAll('.settings-nav-item') ?? [])];
+  const settingsNavItem = (label) => settingsNavItems().find((button) => normalizedText(button) === label);
+  const jumpTargets = [
+    ['Import', 'settings-import'],
+    ['Backup', 'settings-backup'],
+    ['Key check', 'settings-keys'],
+    ['Updates', 'settings-updates'],
+  ];
+  check(
+    'Settings has a section menu for the top and lower sections',
+    settingsNav()?.getAttribute('aria-label') === 'Settings sections' &&
+      settingsNavItems().map(normalizedText).join('|') ===
+        'Key check|Import|Appearance|Profile|Alerts|Recommended|Recap|Backup|Recovery|Updates|Demo tools' &&
+      settingsNavItem('Key check')?.getAttribute('aria-current') === 'true' &&
+      jumpTargets.every(([, id]) => Boolean(container.querySelector(`#${id}`))) &&
+      container.querySelector('.settings-form')?.firstElementChild?.id === 'settings-keys',
+    JSON.stringify({ labels: settingsNavItems().map(normalizedText), ids: jumpTargets.map(([, id]) => id) }),
+  );
+  const settingsScroller = container.querySelector('.modal .modal-body');
+  const jumpResults = [];
+  for (const [label, id] of jumpTargets) {
+    const target = container.querySelector(`#${id}`);
+    const scrollCalls = [];
+    settingsScroller.scrollTo = (options) => {
+      scrollCalls.push(options);
+    };
+    await act(async () => {
+      settingsNavItem(label)?.click();
+    });
+    jumpResults.push({
+      label,
+      scrolled: scrollCalls.length,
+      top: scrollCalls[0]?.top,
+      behavior: scrollCalls[0]?.behavior,
+      focused: document.activeElement === target,
+      current: settingsNavItem(label)?.getAttribute('aria-current'),
+    });
+  }
+  check(
+    'Settings section buttons jump to sections and move focus',
+    jumpResults.length === 4 &&
+      jumpResults.every(
+        (item) =>
+          item.scrolled === 1 &&
+          Number.isFinite(item.top) &&
+          item.top >= 0 &&
+          (item.behavior === 'smooth' || item.behavior === 'auto') &&
+          item.focused &&
+          item.current === 'true',
+      ) &&
+      settingsNavItem('Updates')?.getAttribute('aria-current') === 'true' &&
+      settingsNavItem('Key check')?.getAttribute('aria-current') === null,
+    JSON.stringify(jumpResults),
+  );
   const settingsImportButton = () =>
     [...container.querySelectorAll('.settings-form .settings-import button')].find(
       (button) => normalizedText(button) === 'Import follows',
@@ -1618,6 +1806,46 @@ try {
       Boolean(container.querySelector('.import-option')) &&
       !container.querySelector('#settings-form'),
     normalizedText(container.querySelector('.modal-head')),
+  );
+  const importBackButton = () =>
+    [...container.querySelectorAll('.modal button')].find(
+      (button) => normalizedText(button) === 'Back to Settings',
+    );
+  check(
+    'the Import dialog shows a clear Back to Settings button',
+    Boolean(importBackButton()) &&
+      importBackButton()?.classList.contains('modal-back-btn') &&
+      Boolean(importBackButton()?.closest('.modal-nav')),
+    JSON.stringify({ button: normalizedText(importBackButton()), nav: Boolean(importBackButton()?.closest('.modal-nav')) }),
+  );
+  await act(async () => {
+    importBackButton()?.click();
+  });
+  await waitFor(
+    () =>
+      Boolean(container.querySelector('#settings-form')) &&
+      !container.querySelector('.modal .import-option') &&
+      normalizedText(container.querySelector('.modal-head h2')) === 'Your corner',
+    'the Settings dialog to reopen from Import',
+  );
+  check(
+    'Back to Settings returns to the Import section in Settings',
+    normalizedText(container.querySelector('.modal-head h2')) === 'Your corner' &&
+      Boolean(container.querySelector('#settings-import')) &&
+      settingsNavItem('Import')?.getAttribute('aria-current') === 'true' &&
+      !container.querySelector('.import-option'),
+    JSON.stringify({
+      title: normalizedText(container.querySelector('.modal-head h2')),
+      current: settingsNavItem('Import')?.getAttribute('aria-current'),
+      hasImportSection: Boolean(container.querySelector('#settings-import')),
+    }),
+  );
+  await act(async () => {
+    settingsImportButton()?.click();
+  });
+  await waitFor(
+    () => normalizedText(container.querySelector('.modal-head h2')) === 'Import your Twitch follows',
+    'the Import dialog to open again from Settings',
   );
   await act(async () => {
     container.querySelector('.modal-close')?.click();
@@ -2266,7 +2494,10 @@ try {
     normalizedText(container.querySelector('.lurk-box[data-slot="1"] .lurk-person-text strong')) === 'Nova Craft' &&
       clipboardWrites.includes('currently lurking at https://twitch.tv/novacraft') &&
       normalizedText(novaRowAfterLurk?.querySelector('.lurked-cell')) === 'Just now' &&
-      normalizedText(novaRowAfterLurk?.querySelector('.visited-cell')) === '8 days ago' &&
+      normalizedText(novaRowAfterLurk?.querySelector('.visited-cell')).startsWith('8 days ago') &&
+      normalizedText(novaRowAfterLurk?.querySelector('.visit-streak')) === '1' &&
+      novaRowAfterLurk?.querySelector('.visit-streak')?.getAttribute('title') ===
+        'Watched or lurked on 1 live stream in a row' &&
       novaRowAfterLurk?.querySelector('.lurk-action')?.getAttribute('aria-pressed') === 'true' &&
       container.querySelector('.streamer-row[data-login="kettlenerd"]')?.classList.contains('is-hangout') &&
       weeklyRecap.lurks === 4 &&

@@ -111,6 +111,7 @@ export default function App() {
   const [syncing, setSyncing] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] = useState('settings-keys');
   const [replaceLurkFor, setReplaceLurkFor] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [undo, setUndo] = useState<UndoState | null>(null);
@@ -186,12 +187,20 @@ export default function App() {
 
   const openSettings = useCallback(() => {
     setThemePreview(null);
+    setSettingsInitialSection('settings-keys');
     setSettingsOpen(true);
   }, []);
 
   const closeSettings = useCallback(() => {
     setThemePreview(null);
     setSettingsOpen(false);
+  }, []);
+
+  const backToSettingsFromImport = useCallback(() => {
+    setImportOpen(false);
+    setThemePreview(null);
+    setSettingsInitialSection('settings-import');
+    setSettingsOpen(true);
   }, []);
 
   const sideLayout = computeSideLayout(viewportWidth, sidePrefs);
@@ -446,6 +455,11 @@ export default function App() {
     prevLiveRef.current = null;
     applyData(data, { alerts: false });
   }, [applyData]);
+
+  const refreshMeta = useCallback(async () => {
+    const metaResponse = await api<Meta>(`/meta?origin=${encodeURIComponent(window.location.origin)}`);
+    setMeta(metaResponse);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -1106,6 +1120,7 @@ export default function App() {
           <ImportModal
             open={importOpen}
             onClose={() => setImportOpen(false)}
+            onBackToSettings={backToSettingsFromImport}
             meta={meta}
             onApplyData={applyData}
             onUndo={() => void handleUndo()}
@@ -1114,7 +1129,9 @@ export default function App() {
           <SettingsModal
             open={settingsOpen}
             onClose={closeSettings}
+            initialSection={settingsInitialSection}
             meta={meta}
+            onMetaRefresh={refreshMeta}
             onThemePreview={setThemePreview}
             user={user}
             mode={meta.mode}

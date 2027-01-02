@@ -480,7 +480,23 @@ function buildApi(app, store, runtime) {
     return user.watchlist.find((item) => item.login === login);
   }
 
-  /** Reset a friend's stream streak when a live stream ends and the user did not press Watch during it. */
+  /** Count one live stream for a watchlist item. Returns true when the streak changed. */
+  function countLiveStream(item, channel, nowIso) {
+    if (!channel.isLive) return false;
+    const before = normalizeStreamStreak(item.streamStreak);
+    const after = watchLiveStream(before, channel.liveStartedAt || nowIso);
+    if (
+      after.current === before.current &&
+      after.best === before.best &&
+      after.lastStreamAt === before.lastStreamAt
+    ) {
+      return false;
+    }
+    item.streamStreak = after;
+    return true;
+  }
+
+  /** Reset a friend's stream streak when a live stream ends and the user did not press Watch or Lurk during it. */
   function noteStreamEnded(login, endedStartedAt) {
     if (!endedStartedAt) return false;
     let changed = false;
@@ -756,7 +772,7 @@ function buildApi(app, store, runtime) {
       twitchConfigured: keys.clientId && keys.clientSecret,
       twitchClientIdRead: keys.clientId,
       twitchClientSecretRead: keys.clientSecret,
-      configFileFound: runtime.configFileFound,
+      configFileFound: Boolean(runtime.envFile && fs.existsSync(runtime.envFile)),
       demoAvailable: demoAvailable(),
       desktop: Boolean(runtime.desktopOrigin),
       callbackUrl: `${getImportOrigin(req)}${TWITCH_CALLBACK_PATH}`,
@@ -1478,9 +1494,7 @@ function buildApi(app, store, runtime) {
         noteHistory(user, 'hangout', login, nowMs);
       }
       noteHistory(user, 'visit', login, nowMs);
-      if (channel.isLive) {
-        item.streamStreak = watchLiveStream(item.streamStreak, channel.liveStartedAt || nowIso);
-      }
+      countLiveStream(item, channel, nowIso);
       store.save();
       res.json({
         ...streamerActionResponse(user, channel, item, nowMs),
@@ -1529,6 +1543,7 @@ function buildApi(app, store, runtime) {
 
       const existingSlot = current.findIndex((lurk) => lurk?.login === login);
       if (existingSlot >= 0) {
+        if (countLiveStream(item, channel, nowIso)) store.save();
         res.json({
           alreadyLurking: true,
           lurkSlot: existingSlot + 1,
@@ -1555,6 +1570,7 @@ function buildApi(app, store, runtime) {
       next[slot] = { login, startedAt: nowIso };
       user.lurks = next;
       item.lastLurkedAt = nowIso;
+      countLiveStream(item, channel, nowIso);
       noteHistory(user, 'lurk', login, nowMs);
       store.save();
       res.json({
@@ -1935,7 +1951,6 @@ export async function startServer({
 } = {}) {
   const resolvedEnvFile = typeof envFile === 'string' && envFile.trim() ? path.resolve(envFile) : null;
   loadDotEnv(resolvedEnvFile);
-  const configFileFound = Boolean(resolvedEnvFile && fs.existsSync(resolvedEnvFile));
   const fixedDesktopOrigin = desktopOrigin ? cleanOrigin(desktopOrigin) : null;
   if (desktopOrigin && !fixedDesktopOrigin) {
     throw new Error('desktopOrigin must be a plain http(s) origin, such as http://localhost:43117.');
@@ -1964,7 +1979,6 @@ export async function startServer({
   const runtime = {
     desktopOrigin: fixedDesktopOrigin,
     envFile: resolvedEnvFile,
-    configFileFound,
     syncRealChannels: null,
     enqueueAveragesForUser: null,
     syncPromise: null,

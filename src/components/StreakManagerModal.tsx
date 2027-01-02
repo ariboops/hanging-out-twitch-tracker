@@ -244,7 +244,7 @@ export function StreakManagerModal({
             </ul>
           )}
           <p className="streak-note">
-            Press Watch while a friend is live to count that stream. A stream that ends without Watch resets the streak.
+            Press Watch or Lurk while a friend is live to count that stream. A stream that ends without Watch or Lurk resets the streak.
             Reset sets a streak to 0 by hand and keeps the best run. Edit sets the current and best counts.
           </p>
         </div>

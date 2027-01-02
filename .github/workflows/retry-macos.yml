@@ -1,10 +1,10 @@
 name: Retry macOS installer build
 
 # GitHub cancels a queued macOS job after about 15 minutes when it has no
-# hosted runner for it. The release still publishes without macOS, because
+# hosted runner. The release still publishes without macOS, because
 # the release job does not need the macOS job. This workflow starts a new
 # attempt for such a run, so the macOS installer is added to the release when
-# a runner becomes free.
+# a runner becomes free. Real check, signing, or build failures stay red.
 
 on:
   workflow_run:
@@ -23,6 +23,7 @@ jobs:
       github.event.workflow_run.event == 'push' &&
       startsWith(github.event.workflow_run.head_branch, 'v')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       actions: write
     steps:
@@ -39,18 +40,25 @@ jobs:
             exit 0
           fi
           jobs_file=$(mktemp)
-          # The jobs API can lag a few seconds after a run completes.
-          for read in 1 2 3 4; do
+          trap 'rm -f "$jobs_file"' EXIT
+          # The jobs API can lag a while after a run completes.
+          loaded=0
+          for attempt in $(seq 1 8); do
             if gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" > "$jobs_file"; then
               if jq -e '(.jobs | length) > 0 and all(.jobs[]; .status == "completed")' "$jobs_file" > /dev/null; then
+                loaded=1
                 break
               fi
             fi
-            sleep 10
+            sleep 15
           done
+          if [ "$loaded" -ne 1 ]; then
+            echo "Could not read completed jobs for run $RUN_ID." >&2
+            exit 1
+          fi
           # A job that never got a runner has no runner id and no steps.
           # Retry only when the macOS build is the only job that did not pass
-          # and it never started. A real build failure stays red.
+          # and it never started. A real failure stays red.
           if jq -e '
             def bad: select(.conclusion != "success" and .conclusion != "skipped");
             (.jobs | length) > 0
@@ -72,4 +80,3 @@ jobs:
               | "\(.name): \(.conclusion), runner id \(.runner_id // 0), steps \((.steps // []) | length)"' "$jobs_file" >> "$GITHUB_STEP_SUMMARY" || true
             echo "No automatic retry: the run did not fail only because the macOS build got no runner." >> "$GITHUB_STEP_SUMMARY"
           fi
-          rm -f "$jobs_file"

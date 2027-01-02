@@ -13,7 +13,7 @@ Hanging Out is a Twitch watchlist app for Windows, macOS, and Linux. You can ins
 
 If the file for your system is not on the release page yet, check again later. The macOS DMG can arrive after the Windows and Linux files.
 
-The builds are not code-signed yet. On Windows, you may see a security warning. On macOS, right-click Hanging Out and select **Open**, or use **System Settings > Privacy & Security > Open Anyway**. Download the files only from the release page.
+Official release builds are code-signed, and the macOS app is notarized. Windows SmartScreen can still show a warning for a new app or publisher. If macOS still blocks the app, right-click Hanging Out and select **Open**, or use **System Settings > Privacy & Security > Open Anyway**. Download the files only from the release page.
 
 The app runs in demo mode until you add Twitch keys. To use live Twitch data and import the channels you follow, continue below.
 

@@ -1,5 +1,5 @@
 // Friend stream streaks. A streak counts consecutive live streams of one friend
-// that you watched by pressing Watch while that streamer was live.
+// that you watched or lurked on by pressing Watch or Lurk while that streamer was live.
 // Each watchlist item keeps { current, best, lastStreamAt }: the live stream start
 // time of the stream that the current count ends with, or of the last missed stream.
 
@@ -18,7 +18,7 @@ export function normalizeStreamStreak(value) {
   return { current, best, lastStreamAt };
 }
 
-/** Count one live stream when the user presses Watch during it. Another press on the same stream keeps the count. */
+/** Count one live stream when the user presses Watch or Lurk during it. Another press on the same stream keeps the count. */
 export function watchLiveStream(state, streamStartedAt) {
   const previous = normalizeStreamStreak(state);
   const streamId = cleanStreamId(streamStartedAt);
@@ -28,7 +28,7 @@ export function watchLiveStream(state, streamStartedAt) {
   return { current, best: Math.max(previous.best, current), lastStreamAt: streamId };
 }
 
-/** Reset a live streak when one of the friend's streams ends without a Watch press. */
+/** Reset a live streak when one of the friend's streams ends without a Watch or Lurk press. */
 export function missLiveStream(state, streamStartedAt) {
   const previous = normalizeStreamStreak(state);
   const streamId = cleanStreamId(streamStartedAt);

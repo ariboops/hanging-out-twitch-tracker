@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Check, Copy, Download, LoaderCircle, Monitor, PartyPopper, Tv, Upload } from 'lucide-react';
+import { ArrowLeft, Check, Copy, Download, LoaderCircle, Monitor, PartyPopper, Tv, Upload } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import { copyToClipboard } from '../lib/clipboard';
 import type { ImportResult, Meta, ToastItem, ToastTone, WatchlistPayload } from '../types';
@@ -8,13 +8,22 @@ import { Modal } from './Modal';
 interface ImportModalProps {
   open: boolean;
   onClose: () => void;
+  onBackToSettings?: () => void;
   meta: Meta;
   onApplyData: (data: WatchlistPayload, options?: { alerts?: boolean }) => void;
   onUndo?: () => void;
   pushToast: (message: string, tone?: ToastTone, action?: ToastItem['action']) => void;
 }
 
-export function ImportModal({ open, onClose, meta, onApplyData, onUndo, pushToast }: ImportModalProps) {
+export function ImportModal({
+  open,
+  onClose,
+  onBackToSettings,
+  meta,
+  onApplyData,
+  onUndo,
+  pushToast,
+}: ImportModalProps) {
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ added: string[]; skipped: string[] } | null>(null);
@@ -66,12 +75,22 @@ export function ImportModal({ open, onClose, meta, onApplyData, onUndo, pushToas
     }
   };
 
-  const close = () => {
-    if (busy) return;
+  const reset = () => {
     setText('');
     setResult(null);
     setError('');
+  };
+
+  const close = () => {
+    if (busy) return;
+    reset();
     onClose();
+  };
+
+  const backToSettings = () => {
+    if (busy || !onBackToSettings) return;
+    reset();
+    onBackToSettings();
   };
 
   const publicOrigin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -97,6 +116,18 @@ export function ImportModal({ open, onClose, meta, onApplyData, onUndo, pushToas
       onClose={close}
       title="Import your Twitch follows"
       subtitle="Bring everyone over at once. Removing anyone later takes one click."
+      nav={
+        onBackToSettings ? (
+          <button
+            type="button"
+            className="modal-back-btn"
+            onClick={backToSettings}
+            disabled={busy}
+          >
+            <ArrowLeft size={15} aria-hidden="true" /> Back to Settings
+          </button>
+        ) : null
+      }
     >
       <section className="import-option">
         <div className="import-option-head">

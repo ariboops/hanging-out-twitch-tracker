@@ -40,6 +40,8 @@ const followCozy = { broadcaster_id: 'tw-1', broadcaster_login: 'cozy_one', broa
 const streamOneStartedAt = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
 const streamTwoStartedAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
 const streamThreeStartedAt = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+const streamFourStartedAt = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+const streamFiveStartedAt = new Date(Date.now() - 2 * 60 * 1000).toISOString();
 const liveByLogin = new Map();
 function setStreams(startedAt, logins) {
   liveByLogin.clear();
@@ -602,6 +604,75 @@ try {
     'tracked last lurk time stays saved after the lurk ends',
     typeof storedLurkAccount?.watchlist.find((item) => item.login === 'cozy_one')?.lastLurkedAt === 'string',
     JSON.stringify(storedLurkAccount?.watchlist.map((item) => [item.login, item.lastLurkedAt])),
+  );
+
+  // ---------- Lurks count toward stream streaks ----------
+  res = await appRequest(base, '/api/hangout/end', { method: 'POST' });
+  check('ending the hangout frees Luna Fan for the lurk streak check', res.status === 200 && res.data.hangout === null);
+  setStreams(streamFourStartedAt, ['luna_fan']);
+  res = await appRequest(base, '/api/sync', { method: 'POST' });
+  const lunaOnStreamFour = res.data.streamers?.find((streamer) => streamer.login === 'luna_fan');
+  check(
+    'a new live stream starts for Luna Fan before the lurk streak check',
+    res.status === 200 &&
+      lunaOnStreamFour?.isLive === true &&
+      lunaOnStreamFour?.liveStartedAt === streamFourStartedAt &&
+      lunaOnStreamFour?.streamStreak === 0 &&
+      lunaOnStreamFour?.streamStreakBest === 1,
+    JSON.stringify(lunaOnStreamFour),
+  );
+  res = await appRequest(base, '/api/watchlist/luna_fan/lurk', { method: 'POST' });
+  const lunaAfterLiveLurk = res.data.streamer;
+  check(
+    'Lurk during a live stream gives the friend a streak of 1',
+    res.status === 200 &&
+      res.data.alreadyLurking === false &&
+      lunaAfterLiveLurk?.streamStreak === 1 &&
+      lunaAfterLiveLurk?.streamStreakBest === 1,
+    JSON.stringify({ streamer: lunaAfterLiveLurk, status: res.status, error: res.data.error }),
+  );
+  const storedLunaAfterLurk = handle.store.data.users
+    .find((user) => user.username === 'sync_tester')
+    ?.watchlist.find((item) => item.login === 'luna_fan');
+  check(
+    'a lurk streak saves the live stream start time',
+    storedLunaAfterLurk?.streamStreak?.current === 1 &&
+      storedLunaAfterLurk?.streamStreak?.best === 1 &&
+      storedLunaAfterLurk?.streamStreak?.lastStreamAt === streamFourStartedAt,
+    JSON.stringify(storedLunaAfterLurk?.streamStreak),
+  );
+  res = await appRequest(base, '/api/watchlist/luna_fan/lurk', { method: 'POST' });
+  check(
+    'pressing Lurk on the active lurk during the same stream does not add another stream',
+    res.status === 200 &&
+      res.data.alreadyLurking === true &&
+      res.data.streamer?.streamStreak === 1 &&
+      res.data.streamer?.streamStreakBest === 1,
+    JSON.stringify({ streamer: res.data.streamer, alreadyLurking: res.data.alreadyLurking }),
+  );
+  setStreams(streamFourStartedAt, []);
+  res = await appRequest(base, '/api/sync', { method: 'POST' });
+  const lunaAfterLurkedEnd = res.data.streamers?.find((streamer) => streamer.login === 'luna_fan');
+  check(
+    'a lurked stream that ends keeps the streak and the best run',
+    res.status === 200 &&
+      lunaAfterLurkedEnd?.isLive === false &&
+      lunaAfterLurkedEnd?.streamStreak === 1 &&
+      lunaAfterLurkedEnd?.streamStreakBest === 1,
+    JSON.stringify(lunaAfterLurkedEnd),
+  );
+  setStreams(streamFiveStartedAt, ['luna_fan']);
+  res = await appRequest(base, '/api/sync', { method: 'POST' });
+  setStreams(streamFiveStartedAt, []);
+  res = await appRequest(base, '/api/sync', { method: 'POST' });
+  const lunaAfterMissedEnd = res.data.streamers?.find((streamer) => streamer.login === 'luna_fan');
+  check(
+    'a live stream with no press after a lurk resets the streak and keeps the best run',
+    res.status === 200 &&
+      lunaAfterMissedEnd?.isLive === false &&
+      lunaAfterMissedEnd?.streamStreak === 0 &&
+      lunaAfterMissedEnd?.streamStreakBest === 1,
+    JSON.stringify(lunaAfterMissedEnd),
   );
 
   // ---------- Channels added before Twitch keys switch to real live data ----------

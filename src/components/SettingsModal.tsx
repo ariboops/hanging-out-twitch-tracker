@@ -44,7 +44,9 @@ import { TwitchKeyCheck } from './TwitchKeyCheck';
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
+  initialSection?: string;
   meta: Meta;
+  onMetaRefresh?: () => Promise<void> | void;
   user: User;
   mode: 'demo' | 'twitch';
   systemTheme: PaletteThemeId;
@@ -91,7 +93,9 @@ function recommendationFormFrom(user: User): RecommendationFormState {
 export function SettingsModal({
   open,
   onClose,
+  initialSection = 'settings-keys',
   meta,
+  onMetaRefresh,
   user,
   mode,
   systemTheme,
@@ -125,6 +129,7 @@ export function SettingsModal({
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [updateBusy, setUpdateBusy] = useState(false);
   const [updateError, setUpdateError] = useState('');
+  const [activeSection, setActiveSection] = useState('settings-keys');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -146,12 +151,14 @@ export function SettingsModal({
     setCodeCopied(false);
     setUpdateInfo(null);
     setUpdateError('');
+    setActiveSection(initialSection);
     // Only the account identity should reset the form; polling creates a new user object.
-  }, [open, user.id]);
+  }, [initialSection, open, user.id]);
 
   const previewAvatar = makeAvatar(displayName.trim() || user.displayName, avatarSeed);
   const alertsQuiet = alertMode === 'off';
   const desktopBlocked = permission === 'denied' || permission === 'unsupported';
+  const desktopSettings = typeof window !== 'undefined' && Boolean(window.desktop?.isDesktop);
 
   const updateRecommendationForm = (patch: Partial<RecommendationFormState>) => {
     setRecommendationForm((previous) => ({ ...previous, ...patch }));
@@ -377,6 +384,42 @@ export function SettingsModal({
     event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[nextIndex]?.focus();
   };
 
+  const sectionLinks = [
+    { id: 'settings-keys', label: 'Key check' },
+    { id: 'settings-import', label: 'Import' },
+    { id: 'settings-appearance', label: 'Appearance' },
+    { id: 'settings-profile', label: 'Profile' },
+    { id: 'settings-alerts', label: 'Alerts' },
+    { id: 'settings-recommend', label: 'Recommended' },
+    { id: 'settings-recap', label: 'Recap' },
+    ...(desktopSettings ? [{ id: 'settings-tray', label: 'System tray' }] : []),
+    { id: 'settings-backup', label: 'Backup' },
+    { id: 'settings-recovery', label: 'Recovery' },
+    { id: 'settings-updates', label: 'Updates' },
+    ...(mode === 'demo' ? [{ id: 'settings-demo', label: 'Demo tools' }] : []),
+  ];
+
+  const jumpToSection = (id: string) => {
+    const target = document.getElementById(id);
+    if (!target) return;
+    setActiveSection(id);
+    const scroller = target.closest<HTMLElement>('.modal-body');
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    if (scroller) {
+      const targetTop = target.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      scroller.scrollTo?.({ top: Math.max(0, targetTop - 12), behavior: reduceMotion ? 'auto' : 'smooth' });
+    }
+    target.focus({ preventScroll: true });
+  };
+
+  useEffect(() => {
+    if (!open || !initialSection || initialSection === 'settings-keys') return;
+    const timer = window.setTimeout(() => jumpToSection(initialSection), 0);
+    return () => window.clearTimeout(timer);
+    // Only scroll when the dialog opens or the requested starting section changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialSection]);
+
   return (
     <Modal
       open={open}
@@ -394,10 +437,27 @@ export function SettingsModal({
           </button>
         </div>
       }
+      nav={
+        <nav className="settings-nav" aria-label="Settings sections">
+          <div className="settings-nav-list">
+            {sectionLinks.map((link) => (
+              <button
+                key={link.id}
+                type="button"
+                className={`settings-nav-item${activeSection === link.id ? ' is-active' : ''}`}
+                aria-current={activeSection === link.id ? 'true' : undefined}
+                onClick={() => jumpToSection(link.id)}
+              >
+                {link.label}
+              </button>
+            ))}
+          </div>
+        </nav>
+      }
     >
       <form id="settings-form" className="settings-form" onSubmit={handleSave} noValidate>
-        <TwitchKeyCheck meta={meta} />
-        <section className="settings-section settings-import">
+        <TwitchKeyCheck meta={meta} id="settings-keys" tabIndex={-1} onRefreshMeta={onMetaRefresh} />
+        <section id="settings-import" className="settings-section settings-import" tabIndex={-1}>
           <h3 className="settings-heading">
             <Download size={17} /> Import
           </h3>
@@ -410,7 +470,7 @@ export function SettingsModal({
             </button>
           </div>
         </section>
-        <section className="settings-section settings-appearance">
+        <section id="settings-appearance" className="settings-section settings-appearance" tabIndex={-1}>
           <h3 className="settings-heading">
             <Palette size={17} /> Appearance
           </h3>
@@ -466,7 +526,7 @@ export function SettingsModal({
           </p>
         </section>
 
-        <section className="settings-section">
+        <section id="settings-profile" className="settings-section" tabIndex={-1}>
           <h3 className="settings-heading">
             <UserRound size={17} /> Profile
           </h3>
@@ -516,7 +576,7 @@ export function SettingsModal({
           </div>
         </section>
 
-        <section className="settings-section">
+        <section id="settings-alerts" className="settings-section" tabIndex={-1}>
           <h3 className="settings-heading">
             <BellRing size={17} /> Live alerts
           </h3>
@@ -601,7 +661,7 @@ export function SettingsModal({
           </p>
         </section>
 
-        <section className="settings-section settings-recommend">
+        <section id="settings-recommend" className="settings-section settings-recommend" tabIndex={-1}>
           <h3 className="settings-heading">
             <Sparkles size={17} /> Recommended
           </h3>
@@ -748,7 +808,7 @@ export function SettingsModal({
           )}
         </section>
 
-        <section className="settings-section settings-recap">
+        <section id="settings-recap" className="settings-section settings-recap" tabIndex={-1}>
           <h3 className="settings-heading">
             <CalendarDays size={17} /> Weekly recap
           </h3>
@@ -791,8 +851,8 @@ export function SettingsModal({
           </div>
         </section>
 
-        {typeof window !== 'undefined' && window.desktop?.isDesktop && (
-          <section className="settings-section settings-info">
+        {desktopSettings && (
+          <section id="settings-tray" className="settings-section settings-info" tabIndex={-1}>
             <h3 className="settings-heading">
               <Monitor size={17} /> System tray
             </h3>
@@ -826,7 +886,7 @@ export function SettingsModal({
           </section>
         )}
 
-        <section className="settings-section settings-backup">
+        <section id="settings-backup" className="settings-section settings-backup" tabIndex={-1}>
           <h3 className="settings-heading">
             <Download size={17} /> Watchlist backup
           </h3>
@@ -860,7 +920,7 @@ export function SettingsModal({
           </div>
         </section>
 
-        <section className="settings-section settings-recovery">
+        <section id="settings-recovery" className="settings-section settings-recovery" tabIndex={-1}>
           <h3 className="settings-heading">
             <KeyRound size={17} /> Recovery code
           </h3>
@@ -899,7 +959,7 @@ export function SettingsModal({
           )}
         </section>
 
-        <section className="settings-section settings-updates">
+        <section id="settings-updates" className="settings-section settings-updates" tabIndex={-1}>
           <h3 className="settings-heading">
             <RefreshCw size={17} /> Updates
           </h3>
@@ -954,7 +1014,7 @@ export function SettingsModal({
         </section>
 
         {mode === 'demo' && (
-          <section className="settings-section demo-tools">
+          <section id="settings-demo" className="settings-section demo-tools" tabIndex={-1}>
             <h3 className="settings-heading">
               <Sparkles size={17} /> Demo tools
             </h3>

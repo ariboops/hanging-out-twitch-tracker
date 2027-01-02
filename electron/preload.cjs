@@ -63,6 +63,8 @@ if (isLocalAppPage()) {
       if (typeof url !== 'string') return;
       ipcRenderer.send('desktop:open-external', url.slice(0, 2000));
     },
+    openConfigFolder: () => ipcRenderer.invoke('desktop:open-config-folder'),
+    createSampleConfig: () => ipcRenderer.invoke('desktop:create-sample-config'),
     getSystemTheme: () => currentSystemTheme,
     onSystemThemeChange: (callback) => {
       if (typeof callback !== 'function') return () => {};

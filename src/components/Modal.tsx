@@ -6,12 +6,13 @@ interface ModalProps {
   onClose: () => void;
   title: string;
   subtitle?: string;
+  nav?: ReactNode;
   children: ReactNode;
   footer?: ReactNode;
   size?: 'md' | 'lg';
 }
 
-export function Modal({ open, onClose, title, subtitle, children, footer, size = 'md' }: ModalProps) {
+export function Modal({ open, onClose, title, subtitle, nav, children, footer, size = 'md' }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
@@ -57,6 +58,7 @@ export function Modal({ open, onClose, title, subtitle, children, footer, size =
             <X size={19} />
           </button>
         </header>
+        {nav && <div className="modal-nav">{nav}</div>}
         <div className="modal-body">{children}</div>
         {footer && <footer className="modal-foot">{footer}</footer>}
       </div>

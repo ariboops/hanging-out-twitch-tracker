@@ -903,8 +903,8 @@ function StreamerRow({
         {streamer.streamStreak >= 1 && (
           <span
             className="visit-streak"
-            aria-label={`${streamer.streamStreak}-stream watch streak`}
-            title={`Watched ${streamer.streamStreak} live ${streamer.streamStreak === 1 ? 'stream' : 'streams'} in a row${
+            aria-label={`${streamer.streamStreak}-stream streak`}
+            title={`Watched or lurked on ${streamer.streamStreak} live ${streamer.streamStreak === 1 ? 'stream' : 'streams'} in a row${
               streamer.streamStreakBest > streamer.streamStreak ? ` · best ${streamer.streamStreakBest}` : ''
             }`}
           >

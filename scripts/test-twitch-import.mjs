@@ -8,8 +8,13 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { findFreeTestPort } from './test-port.mjs';
 
 const require = createRequire(import.meta.url);
+const defaultDesktopConfig = require('../shared/desktop-config.cjs');
+const isolatedDesktopPort = await findFreeTestPort();
+process.env.HANGING_OUT_TEST_DESKTOP_PORT = String(isolatedDesktopPort);
+delete require.cache[require.resolve('../shared/desktop-config.cjs')];
 const {
   DESKTOP_PORT,
   DESKTOP_HOST,
@@ -268,17 +273,36 @@ const serverOptions = {
 let handle = null;
 
 try {
-  // ---------- Fixed desktop address ----------
+  // ---------- Desktop address ----------
+  check(
+    'the production desktop config keeps the documented fixed callback',
+    defaultDesktopConfig.DEFAULT_DESKTOP_PORT === 43117 &&
+      defaultDesktopConfig.DESKTOP_PORT === 43117 &&
+      defaultDesktopConfig.DESKTOP_CALLBACK_URL === 'http://localhost:43117/api/twitch/import/callback',
+    JSON.stringify({
+      port: defaultDesktopConfig.DESKTOP_PORT,
+      callback: defaultDesktopConfig.DESKTOP_CALLBACK_URL,
+    }),
+  );
+  check(
+    'desktop tests use an isolated loopback port',
+    DESKTOP_PORT === isolatedDesktopPort && DESKTOP_PORT !== defaultDesktopConfig.DESKTOP_PORT && DESKTOP_PORT > 0,
+    JSON.stringify({ isolatedDesktopPort, activePort: DESKTOP_PORT }),
+  );
   process.env.TRUST_PROXY = '1';
   handle = await startServer(serverOptions);
   delete process.env.TRUST_PROXY;
   check('desktop server ignores the web TRUST_PROXY setting', !handle.app.get('trust proxy'), String(handle.app.get('trust proxy')));
-  check('desktop server uses the fixed localhost origin', handle.url === DESKTOP_ORIGIN, handle.url);
-  check('desktop server uses the fixed port', handle.port === DESKTOP_PORT, String(handle.port));
-  check('callback URL matches the documented address', DESKTOP_CALLBACK_URL === 'http://localhost:43117/api/twitch/import/callback', DESKTOP_CALLBACK_URL);
+  check('desktop server uses the isolated localhost origin', handle.url === DESKTOP_ORIGIN, handle.url);
+  check('desktop server uses the isolated test port', handle.port === DESKTOP_PORT, String(handle.port));
+  check(
+    'callback URL uses the isolated test port',
+    DESKTOP_CALLBACK_URL === `http://localhost:${DESKTOP_PORT}/api/twitch/import/callback`,
+    DESKTOP_CALLBACK_URL,
+  );
 
   let response = await originalFetch(`${DESKTOP_ORIGIN}/`);
-  check('desktop UI loads from the fixed origin', response.status === 200 && (await response.text()).includes('Hanging Out'));
+  check('desktop UI loads from the test origin', response.status === 200 && (await response.text()).includes('Hanging Out'));
 
   response = await originalFetch(`http://127.0.0.1:${DESKTOP_PORT}/api/meta`);
   check('IPv4 loopback reaches the desktop server', response.status === 200);
@@ -1524,6 +1548,15 @@ try {
         missingMeta.twitchClientSecretRead === false &&
         missingMeta.configFile === missingConfigFile,
       JSON.stringify(missingMeta),
+    );
+    fs.writeFileSync(missingConfigFile, '');
+    const liveMeta = await readJson(await originalFetch(`${DESKTOP_ORIGIN}/api/meta`));
+    check(
+      'a created config.env is found without restarting the server',
+      liveMeta.configFileFound === true &&
+        liveMeta.twitchConfigured === false &&
+        liveMeta.configFile === missingConfigFile,
+      JSON.stringify(liveMeta),
     );
     await handle.close();
     handle = null;

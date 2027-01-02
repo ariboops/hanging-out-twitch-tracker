@@ -12,6 +12,7 @@ const {
 } = require('electron');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { configFilePath, createSampleConfig, openConfigFolder } = require('./config-help.cjs');
 const {
   DESKTOP_PORT,
   DESKTOP_HOST,
@@ -280,7 +281,7 @@ async function createWindow() {
   // Fixed port and origin keep the Twitch callback URL stable across launches.
   // Do not switch this to port 0 or a random fallback port: Twitch requires an exact redirect URL.
   const userDataDir = app.getPath('userData');
-  const envFile = path.join(userDataDir, 'config.env');
+  const envFile = configFilePath(userDataDir);
   serverHandle = await startServer({
     dev: false,
     port: DESKTOP_PORT,
@@ -331,6 +332,15 @@ if (gotSingleInstanceLock) {
       } catch {
         // The link can still be copied by hand.
       }
+    });
+    const isMainWindowSender = (event) => Boolean(mainWindow && event?.sender === mainWindow.webContents);
+    ipcMain.handle('desktop:open-config-folder', async (event) => {
+      if (!isMainWindowSender(event)) return { ok: false, error: 'Not allowed.' };
+      return openConfigFolder(app.getPath('userData'), shell);
+    });
+    ipcMain.handle('desktop:create-sample-config', (event) => {
+      if (!isMainWindowSender(event)) return { ok: false, error: 'Not allowed.' };
+      return createSampleConfig(app.getPath('userData'));
     });
     // Preload reads one synchronous snapshot at page load, then follows pushed updates.
     ipcMain.on('desktop:get-system-theme', (event) => {

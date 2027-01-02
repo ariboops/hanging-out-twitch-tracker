@@ -9,17 +9,10 @@ const path = require('node:path');
 const Module = require('node:module');
 const { pathToFileURL } = require('node:url');
 
-const {
-  DESKTOP_PORT,
-  DESKTOP_ORIGIN,
-  DESKTOP_CALLBACK_URL,
-  resolveDesktopOrigin,
-  isUrlForOrigin,
-} = require('../shared/desktop-config.cjs');
-
 const mainPath = path.resolve(__dirname, '..', 'electron', 'main.cjs');
 const preloadPath = path.resolve(__dirname, '..', 'electron', 'preload.cjs');
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ho-desktop-main-test-'));
+const expectedConfigFile = path.join(tempRoot, 'userData', 'config.env');
 
 process.env.TWITCH_CLIENT_ID = 'desktop-main-test-client';
 process.env.TWITCH_CLIENT_SECRET = 'desktop-main-test-secret';
@@ -59,7 +52,11 @@ function makeFakeElectron() {
     exposed: {},
     sentIpc: [],
     sentSync: [],
+    invokedIpc: [],
     ipcHandlers: {},
+    handledIpc: {},
+    openedPaths: [],
+    openPathError: '',
     sentToWindow: [],
     windowBackgrounds: [],
     nativeTheme: { themeSource: 'unset', shouldUseDarkColors: false, handlers: {} },
@@ -209,6 +206,9 @@ function makeFakeElectron() {
       on: (event, callback) => {
         (state.ipcHandlers[event] ||= []).push(callback);
       },
+      handle: (event, callback) => {
+        state.handledIpc[event] = callback;
+      },
     },
     contextBridge: {
       exposeInMainWorld: (name, api) => {
@@ -227,6 +227,12 @@ function makeFakeElectron() {
         const event = { sender: state.window?.webContents, returnValue: undefined };
         for (const handler of state.ipcHandlers[channel] || []) handler(event, ...args);
         return event.returnValue;
+      },
+      invoke: async (channel, ...args) => {
+        state.invokedIpc.push([channel, ...args]);
+        const handler = state.handledIpc[channel];
+        if (!handler) throw new Error(`No IPC handler for ${channel}`);
+        return handler({ sender: state.window?.webContents }, ...args);
       },
     },
     BrowserWindow: FakeBrowserWindow,
@@ -247,6 +253,10 @@ function makeFakeElectron() {
     shell: {
       openExternal: (url) => {
         state.openedExternal.push(url);
+      },
+      openPath: async (target) => {
+        state.openedPaths.push(target);
+        return state.openPathError;
       },
     },
     nativeTheme: {
@@ -280,6 +290,39 @@ async function run() {
   };
 
   try {
+    const { findFreeTestPort } = await import(
+      pathToFileURL(path.resolve(__dirname, 'test-port.mjs')).href
+    );
+    const defaultDesktopConfig = require('../shared/desktop-config.cjs');
+    const isolatedDesktopPort = await findFreeTestPort();
+    process.env.HANGING_OUT_TEST_DESKTOP_PORT = String(isolatedDesktopPort);
+    delete require.cache[require.resolve('../shared/desktop-config.cjs')];
+    const {
+      DESKTOP_PORT,
+      DESKTOP_ORIGIN,
+      DESKTOP_CALLBACK_URL,
+      resolveDesktopOrigin,
+      isUrlForOrigin,
+    } = require('../shared/desktop-config.cjs');
+    check(
+      'the production desktop config keeps the documented fixed address',
+      defaultDesktopConfig.DEFAULT_DESKTOP_PORT === 43117 &&
+        defaultDesktopConfig.DESKTOP_PORT === 43117 &&
+        defaultDesktopConfig.DESKTOP_ORIGIN === 'http://localhost:43117' &&
+        defaultDesktopConfig.DESKTOP_CALLBACK_URL === 'http://localhost:43117/api/twitch/import/callback' &&
+        defaultDesktopConfig.resolveDesktopOrigin('') === 'http://localhost:43117',
+      JSON.stringify({
+        port: defaultDesktopConfig.DESKTOP_PORT,
+        origin: defaultDesktopConfig.DESKTOP_ORIGIN,
+        callback: defaultDesktopConfig.DESKTOP_CALLBACK_URL,
+      }),
+    );
+    check(
+      'desktop tests use an isolated loopback port',
+      DESKTOP_PORT === isolatedDesktopPort && DESKTOP_PORT !== defaultDesktopConfig.DESKTOP_PORT,
+      JSON.stringify({ isolatedDesktopPort, activePort: DESKTOP_PORT }),
+    );
+
     const { SYSTEM_DARK_THEME, SYSTEM_LIGHT_THEME, themeBackground } = await import(
       pathToFileURL(path.resolve(__dirname, '..', 'shared', 'themes.mjs')).href
     );
@@ -399,6 +442,48 @@ async function run() {
       JSON.stringify(first.state.sentIpc),
     );
     check(
+      'preload exposes config folder and sample file helpers',
+      typeof desktopApi?.openConfigFolder === 'function' && typeof desktopApi?.createSampleConfig === 'function',
+      JSON.stringify(Object.keys(desktopApi || {})),
+    );
+    const folderResult = await desktopApi.openConfigFolder();
+    const sampleResult = await desktopApi.createSampleConfig();
+    const sampleText = fs.existsSync(expectedConfigFile) ? fs.readFileSync(expectedConfigFile, 'utf8') : '';
+    first.state.openPathError = 'No file manager';
+    const folderFailure = await desktopApi.openConfigFolder();
+    first.state.openPathError = '';
+    check(
+      'config help opens the user data folder and creates a sample config.env',
+      folderResult?.ok === true &&
+        folderResult.path === path.dirname(expectedConfigFile) &&
+        first.state.openedPaths[0] === path.dirname(expectedConfigFile) &&
+        sampleResult?.ok === true &&
+        sampleResult.created === true &&
+        sampleResult.path === expectedConfigFile &&
+        sampleText.includes('TWITCH_CLIENT_ID=') &&
+        sampleText.includes('TWITCH_CLIENT_SECRET=') &&
+        sampleText.includes('https://dev.twitch.tv/console/apps') &&
+        first.state.invokedIpc.some(([channel]) => channel === 'desktop:open-config-folder') &&
+        first.state.invokedIpc.some(([channel]) => channel === 'desktop:create-sample-config') &&
+        folderFailure?.ok === false &&
+        folderFailure.error === 'No file manager',
+      JSON.stringify({ folderResult, sampleResult, sampleText, invoked: first.state.invokedIpc }),
+    );
+    fs.writeFileSync(expectedConfigFile, 'TWITCH_CLIENT_ID=keep-me\n');
+    const secondSample = await desktopApi.createSampleConfig();
+    const deniedFolder = await first.state.handledIpc['desktop:open-config-folder']?.({ sender: {} });
+    const deniedSample = await first.state.handledIpc['desktop:create-sample-config']?.({ sender: {} });
+    check(
+      'config help never overwrites an existing config.env and rejects other windows',
+      secondSample?.ok === true &&
+        secondSample.created === false &&
+        fs.readFileSync(expectedConfigFile, 'utf8') === 'TWITCH_CLIENT_ID=keep-me\n' &&
+        deniedFolder?.ok === false &&
+        deniedSample?.ok === false &&
+        fs.readFileSync(expectedConfigFile, 'utf8') === 'TWITCH_CLIENT_ID=keep-me\n',
+      JSON.stringify({ secondSample, deniedFolder, deniedSample }),
+    );
+    check(
       'preload exposes desktop system theme helpers',
       typeof desktopApi?.getSystemTheme === 'function' &&
         typeof desktopApi?.onSystemThemeChange === 'function' &&
@@ -465,11 +550,12 @@ async function run() {
       const meta = await response.json();
       check('running desktop main serves desktop metadata on the fixed port', response.status === 200 && meta.desktop === true, JSON.stringify(meta));
       check(
-        'running desktop main reports the exact callback address',
-        meta.callbackUrl === DESKTOP_CALLBACK_URL && meta.callbackUrl === 'http://localhost:43117/api/twitch/import/callback',
+        'running desktop main reports the exact isolated test callback address',
+        meta.callbackUrl === DESKTOP_CALLBACK_URL &&
+          meta.callbackUrl === `http://localhost:${DESKTOP_PORT}/api/twitch/import/callback` &&
+          DESKTOP_PORT === isolatedDesktopPort,
         meta.callbackUrl,
       );
-      const expectedConfigFile = path.join(tempRoot, 'userData', 'config.env');
       check(
         'desktop main reads optional Twitch keys from the user data config.env',
         meta.configFile === expectedConfigFile,
@@ -730,8 +816,8 @@ async function run() {
     check('tray Open shows the window', first.state.showCalls === 3 && first.state.focusCalls === 3);
 
     // ---------- Port already busy ----------
-    // The first fake main still holds port 43117. A second desktop start must
-    // explain the port problem instead of silently using a random port.
+    // The first fake main still holds the isolated test port. A second desktop start
+    // must explain the port problem instead of silently using a random port.
     const second = makeFakeElectron();
     currentFake = second.fakeElectron;
     delete require.cache[require.resolve(mainPath)];
@@ -746,7 +832,7 @@ async function run() {
     const dialog = second.state.dialogs[0];
     check('a busy desktop port shows an error dialog', Boolean(dialog) && dialog.title === 'Hanging Out could not start', JSON.stringify(second.state.dialogs));
     check(
-      'the busy-port dialog names the fixed port and tells the user what to do',
+      'the busy-port dialog names the desktop port and tells the user what to do',
       Boolean(dialog) && dialog.detail.includes(String(DESKTOP_PORT)) && /another program/i.test(dialog.detail) && /Close that program/i.test(dialog.detail),
       dialog?.detail || '',
     );

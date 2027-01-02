@@ -13,6 +13,7 @@ jobs:
   build:
     name: Build ${{ matrix.name }} installer
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -43,6 +44,16 @@ jobs:
           node-version: 22
           cache: npm
 
+      - name: Check Windows signing secrets
+        if: matrix.name == 'Windows'
+        run: node scripts/check-signing-secrets.cjs windows
+        env:
+          # Signing secrets are optional for manual branch builds. A tagged
+          # release must be signed. Partial secrets fail before the build.
+          WINDOWS_CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK || '' }}
+          WINDOWS_CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD || '' }}
+          REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
+
       - name: Install dependencies
         run: npm ci
 
@@ -64,10 +75,38 @@ jobs:
       - name: Build installer
         run: ${{ matrix.command }}
         env:
-          # Signing secrets are optional; empty secrets build unsigned/ad-hoc.
-          # - Windows: WINDOWS_CSC_LINK + WINDOWS_CSC_KEY_PASSWORD
+          # Windows signing uses WINDOWS_CSC_LINK + WINDOWS_CSC_KEY_PASSWORD.
+          # Empty secrets build unsigned for manual branch runs.
           CSC_LINK: ${{ matrix.name == 'Windows' && secrets.WINDOWS_CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ matrix.name == 'Windows' && secrets.WINDOWS_CSC_KEY_PASSWORD || '' }}
+
+      - name: Verify Windows installer signature
+        if: matrix.name == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK || '' }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_CSC_LINK)) {
+            Write-Host 'Skipping Windows signature check: WINDOWS_CSC_LINK is not set.'
+            exit 0
+          }
+          $installers = @(Get-ChildItem -Path release -Filter 'HangingOut-Setup-*.exe' -File)
+          if ($installers.Count -eq 0) {
+            throw 'No Windows installer found to verify.'
+          }
+          foreach ($installer in $installers) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
+            if ($signature.Status -ne 'Valid') {
+              throw "Invalid signature on $($installer.Name): $($signature.Status) - $($signature.StatusMessage)"
+            }
+            if ($null -eq $signature.SignerCertificate) {
+              throw "No signer certificate on $($installer.Name)."
+            }
+            if ($null -eq $signature.TimeStamperCertificate) {
+              throw "No timestamp on $($installer.Name)."
+            }
+            Write-Host "Verified $($installer.Name): $($signature.SignerCertificate.Subject)"
+          }
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
@@ -75,6 +114,7 @@ jobs:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.files }}
           if-no-files-found: error
+          overwrite: true
 
   # macOS builds run in their own job, outside the release job's needs. A
   # missing macOS runner therefore cannot hold up the GitHub Release. The
@@ -85,6 +125,7 @@ jobs:
     # Use the Intel runner. GitHub's arm64 macOS runners (macos-latest)
     # are often short on capacity and cancel the job before it starts.
     runs-on: macos-15-intel
+    timeout-minutes: 90
     permissions:
       contents: write
     steps:
@@ -96,6 +137,28 @@ jobs:
         with:
           node-version: 22
           cache: npm
+
+      - name: Check macOS signing secrets
+        run: node scripts/check-signing-secrets.cjs macos
+        env:
+          # Signing secrets are optional for manual branch builds. A tagged
+          # release must be signed and notarized. Partial secrets fail early.
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK || '' }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD || '' }}
+          APPLE_ID: ${{ secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || '' }}
+          REQUIRE_SIGNING: ${{ startsWith(github.ref, 'refs/tags/v') && '1' || '' }}
+
+      - name: Cache Electron downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: macos-electron-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            macos-electron-
 
       - name: Install dependencies
         run: npm ci
@@ -109,14 +172,56 @@ jobs:
       - name: Build installer
         run: npm run dist:mac
         env:
-          # Signing secrets are optional; empty secrets build unsigned/ad-hoc.
-          # - macOS: MAC_CSC_LINK + MAC_CSC_KEY_PASSWORD, plus APPLE_ID,
-          #   APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID for notarization.
+          # macOS signing uses MAC_CSC_LINK + MAC_CSC_KEY_PASSWORD. Notarization
+          # uses APPLE_ID + APPLE_APP_SPECIFIC_PASSWORD + APPLE_TEAM_ID.
+          # Empty secrets build ad-hoc for manual branch runs.
           CSC_LINK: ${{ secrets.MAC_CSC_LINK || '' }}
           CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD || '' }}
           APPLE_ID: ${{ secrets.APPLE_ID || '' }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID || '' }}
+
+      - name: Verify macOS signature and notarization
+        env:
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK || '' }}
+        run: |
+          set -euo pipefail
+          dmg=$(find release -maxdepth 1 -type f -name '*.dmg' -print -quit)
+          if [ -z "$dmg" ]; then
+            echo "Missing macOS disk image." >&2
+            exit 1
+          fi
+          if [ -z "${MAC_CSC_LINK:-}" ]; then
+            echo "Skipping signature and notarization check: MAC_CSC_LINK is not set."
+            exit 0
+          fi
+          mount_dir=$(mktemp -d)
+          cleanup() {
+            hdiutil detach "$mount_dir" -quiet >/dev/null 2>&1 || true
+            rm -rf "$mount_dir"
+          }
+          trap cleanup EXIT
+          hdiutil attach -nobrowse -readonly -mountpoint "$mount_dir" "$dmg" >/dev/null
+          app="$mount_dir/Hanging Out.app"
+          if [ ! -d "$app" ]; then
+            echo "Missing Hanging Out.app in $dmg." >&2
+            exit 1
+          fi
+          codesign --verify --deep --strict --verbose=2 "$app"
+          signing_info=$(codesign -dv --verbose=4 "$app" 2>&1)
+          if ! printf '%s\n' "$signing_info" | grep -q 'Authority=Developer ID Application'; then
+            printf '%s\n' "$signing_info" >&2
+            echo "The app is not signed by a Developer ID Application certificate." >&2
+            exit 1
+          fi
+          if ! printf '%s\n' "$signing_info" | grep -Eq 'flags=.*\(runtime\)'; then
+            echo "The app is not signed with the hardened runtime." >&2
+            exit 1
+          fi
+          spctl --assess --type execute --verbose=2 "$app"
+          xcrun stapler validate "$app"
+          xcrun stapler validate "$dmg"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
 
       - name: Upload installer
         uses: actions/upload-artifact@v4
@@ -124,33 +229,53 @@ jobs:
           name: macos-installer
           path: release/*.dmg
           if-no-files-found: error
+          overwrite: true
 
       - name: Add macOS installer to the release
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
           file="release/HangingOut-${version}-universal.dmg"
           if [ ! -f "$file" ]; then
-            echo "Missing release file: $file"
+            echo "Missing release file: $file" >&2
             exit 1
           fi
           # The release job publishes Windows and Linux without waiting for
-          # macOS. Wait for that release, then add the DMG to it.
-          for attempt in $(seq 1 30); do
+          # macOS. Wait up to 30 minutes for that release, then add the DMG.
+          release_found=0
+          for attempt in $(seq 1 90); do
             if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              release_found=1
               break
             fi
-            sleep 20
+            if [ "$attempt" -lt 90 ]; then
+              sleep 20
+            fi
           done
-          gh release upload "$GITHUB_REF_NAME" "$file" --clobber -R "$GITHUB_REPOSITORY"
+          if [ "$release_found" -ne 1 ]; then
+            echo "Release $GITHUB_REF_NAME was not found after 30 minutes." >&2
+            exit 1
+          fi
+          for attempt in 1 2 3 4 5; do
+            if gh release upload "$GITHUB_REF_NAME" "$file" --clobber -R "$GITHUB_REPOSITORY"; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 5 ]; then
+              sleep $((attempt * 10))
+            fi
+          done
+          echo "Could not upload $file to the release." >&2
+          exit 1
 
   release:
     name: Publish GitHub Release
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:

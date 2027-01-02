@@ -87,6 +87,13 @@ export interface HistoryPayload {
   retentionDays?: number;
 }
 
+export interface DesktopConfigResult {
+  ok: boolean;
+  path?: string;
+  created?: boolean;
+  error?: string;
+}
+
 export interface UpdateInfo {
   configured: boolean;
   currentVersion: string;
@@ -201,6 +208,8 @@ declare global {
       notify?: (payload: { title: string; body: string }) => void;
       setLaunchAtLogin?: (enabled: boolean) => void;
       openExternal?: (url: string) => void;
+      openConfigFolder?: () => Promise<DesktopConfigResult>;
+      createSampleConfig?: () => Promise<DesktopConfigResult>;
       getSystemTheme?: () => boolean | null;
       onSystemThemeChange?: (callback: (isDark: boolean) => void) => () => void;
       setWindowBackground?: (color: string) => void;

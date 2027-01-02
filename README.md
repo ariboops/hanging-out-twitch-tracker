@@ -23,7 +23,7 @@ Sending Hanging Out to a friend? Share these steps. The same guide is in [FRIEND
 
 If the file for your system is not on the release page yet, check again later. The macOS DMG can arrive after the Windows and Linux files.
 
-The builds are not code-signed yet. On Windows, you may see a security warning. On macOS, right-click Hanging Out and select **Open**, or use **System Settings > Privacy & Security > Open Anyway**. Download the files only from the release page.
+Official release builds are code-signed, and the macOS app is notarized. Windows SmartScreen can still show a warning for a new app or publisher. If macOS still blocks the app, right-click Hanging Out and select **Open**, or use **System Settings > Privacy & Security > Open Anyway**. Download the files only from the release page.
 
 The app runs in demo mode until you add Twitch keys. To use live Twitch data and import the channels you follow, continue below.
 
@@ -108,7 +108,7 @@ Download the latest installers from [GitHub Releases](https://github.com/ariboop
 - **macOS:** `HangingOut-<version>-universal.dmg`. Open the disk image and drag Hanging Out to Applications. It runs on Apple silicon and Intel Macs.
 - **Linux:** `HangingOut-<version>-x86_64.AppImage` or the Debian package `hanging-out_<version>_amd64.deb`. Make the AppImage executable before you run it.
 
-Builds are not code-signed yet. Windows may show a security warning for the installer. macOS may block the first open of the app: right-click the app and choose Open, or use System Settings > Privacy & Security > Open Anyway.
+Official release installers are code-signed, and the macOS app and DMG are notarized and stapled. Windows SmartScreen can still show a security warning for a new app or publisher until the certificate builds a reputation. If macOS still blocks the first open of the app, right-click the app and choose Open, or use System Settings > Privacy & Security > Open Anyway.
 
 ## Features
 
@@ -118,7 +118,7 @@ Builds are not code-signed yet. Windows may show a security warning for the inst
 - **Follow import:** Open **Settings** and select **Import follows** to connect Twitch and import every channel you follow, or paste up to 500 channel names or links.
 - **Twitch key check:** The top of Settings shows whether both Twitch keys were read, and whether the desktop app found `config.env`.
 - **Favorites and alerts:** Star favorites, choose alerts for favorites or everyone, and turn sounds or desktop notifications on or off.
-- **Recap, recommendations, and stream streaks:** See a weekly recap with hangout and lurk totals, a 60-day hangout log, and a Recommended card with **Hangouts** and **Lurks** tabs. The **Recommended hangouts** tab uses last hangout history, and **Recommended lurks** uses last lurk history. Both use stream length and your recommendation rules. Each friend has a stream streak: press **Watch** while they are live to count that stream. Watching the same stream again does not add more, and a live stream that ends without Watch resets the streak. You can also edit a streak's current and best counts, or reset it by hand, from the streak manager in the watchlist snapshot.
+- **Recap, recommendations, and stream streaks:** See a weekly recap with hangout and lurk totals, a 60-day hangout log, and a Recommended card with **Hangouts** and **Lurks** tabs. The **Recommended hangouts** tab uses last hangout history, and **Recommended lurks** uses last lurk history. Both use stream length and your recommendation rules. Each friend has a stream streak: press **Watch** or **Lurk** while they are live to count that stream. Watching or lurking on the same stream again does not add more, and a live stream that ends without Watch or Lurk resets the streak. You can also edit a streak's current and best counts, or reset it by hand, from the streak manager in the watchlist snapshot.
 - **Personal touches:** Choose from 8 character pictures or 8 color initials, 5 color themes plus System, streamer nicknames, and resizable columns.
 - **Local accounts:** Create an account with a username and password. Add an email to reset a forgotten password by link, or make a one-time recovery code. Back up or restore your watchlist, favorites and stream streaks.
 - **Desktop companion:** Minimizing or closing hides the app in the tray while alerts keep working. On Windows, you can start the app when you sign in.
@@ -221,7 +221,14 @@ Build output goes to `release/`, which git ignores.
 
 `npm run dist:win` also runs on Linux without Wine. It uses electron-builder's own extractor to make the uninstaller, then removes older installer files from `release/`.
 
-Signing is optional. Unsigned builds work for testing and personal use. For local builds, set `CSC_LINK` and `CSC_KEY_PASSWORD` (or `CSC_NAME`). macOS notarization (Apple's safety check for apps) also needs `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`. In GitHub Actions, use the secret names shown in the workflow file.
+Signing is optional for local builds. Unsigned builds work for testing and personal use. When signing credentials are set, the build fails if signing cannot complete instead of making an unsigned installer. Partial credentials also stop the build with an error. On macOS, notarization runs when notarization credentials are set; a signed build without them is not notarized.
+
+- **Windows:** Set `WIN_CSC_LINK` (a base64 `.pfx`, a file path, or an HTTPS URL) and `WIN_CSC_KEY_PASSWORD` (or `CSC_LINK` and `CSC_KEY_PASSWORD`). The app and NSIS installer are signed with SHA-256 and an RFC 3161 timestamp.
+- **macOS:** Set `CSC_LINK` (a base64 `.p12` with a Developer ID Application certificate and private key) and `CSC_KEY_PASSWORD`, or `CSC_NAME` for a certificate already in a keychain. Hardened runtime and Electron's default entitlements are used. `scripts/notarize-mac.cjs` notarizes and staples the app and the DMG, with retries for temporary Apple service errors. Notarization needs one of these sets:
+  - `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, and `APPLE_TEAM_ID`
+  - `APPLE_API_KEY` (path to the `.p8` key), `APPLE_API_KEY_ID`, and `APPLE_API_ISSUER`
+  - `APPLE_KEYCHAIN_PROFILE` and, if needed, `APPLE_KEYCHAIN`
+- Without a macOS certificate, the build uses an ad-hoc signature.
 
 ### GitHub Actions
 
@@ -233,7 +240,21 @@ The [Build desktop installers](.github/workflows/desktop-installers.yml) workflo
 
 The workflow runs `node scripts/write-update-default.mjs` before building. This saves this repository's GitHub Releases address in the build, so update checks use it by default. If you fork this project and build locally, run that script before packaging so your installers check your repository's releases.
 
-Optional repository secrets: `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` turn on the live Twitch checks (the checks skip when the secrets are empty). Signing secrets are named in the workflow file.
+Optional repository secrets: `TWITCH_CLIENT_ID` and `TWITCH_CLIENT_SECRET` turn on the live Twitch checks (the checks skip when the secrets are empty).
+
+Signing secrets for installer builds:
+
+| Secret | Used by | Value |
+| --- | --- | --- |
+| `WINDOWS_CSC_LINK` | Windows | Base64-encoded `.pfx` certificate, file path, or HTTPS URL |
+| `WINDOWS_CSC_KEY_PASSWORD` | Windows | `.pfx` password |
+| `MAC_CSC_LINK` | macOS | Base64-encoded `.p12` with a Developer ID Application certificate and private key |
+| `MAC_CSC_KEY_PASSWORD` | macOS | `.p12` password |
+| `APPLE_ID` | macOS | Apple Developer account email |
+| `APPLE_APP_SPECIFIC_PASSWORD` | macOS | App-specific password for notarization |
+| `APPLE_TEAM_ID` | macOS | Apple Developer team ID |
+
+Tagged `v*` release builds fail if these secrets are missing or incomplete. Manual runs from a branch still build unsigned or ad-hoc when the secrets are not set. The workflow verifies the Windows installer signature and the timestamp, then checks the macOS signature, hardened runtime, Gatekeeper assessment, and stapled app and DMG tickets. The release upload waits for the release and retries failed uploads.
 
 ## Tests
 
