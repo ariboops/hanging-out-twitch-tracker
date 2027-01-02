@@ -3,6 +3,7 @@ import { streamerName } from './format.ts';
 import type { RecommendationSettings, Streamer } from '../types';
 
 export const RECOMMENDATION_LIMIT = 3;
+export type RecommendationKind = 'hangout' | 'lurk';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -13,6 +14,11 @@ export interface StreamerRecommendation {
   daysSinceVisit: number | null;
 }
 
+export interface RecommendationOptions {
+  kind?: RecommendationKind;
+  excludedLogins?: string[];
+}
+
 function parseDate(value: string | null | undefined): number | null {
   if (!value) return null;
   const parsed = Date.parse(value);
@@ -21,25 +27,30 @@ function parseDate(value: string | null | undefined): number | null {
 
 /**
  * Live streamers whose current stream is near their usual length and that you have
- * not visited for a while. Closest to their average comes first; ties go to the
- * longest since the last visit. Never-visited streamers count as overdue unless
- * settings.includeNeverVisited is false. Returns no picks when settings.enabled is false.
+ * not visited (for hangouts) or lurked on (for lurks) for a while. Closest to their
+ * average comes first; ties go to the longest since the last hangout or lurk.
+ * Never-visited friends count as overdue unless settings.includeNeverVisited is false.
+ * Returns no picks when settings.enabled is false.
  */
 export function recommendStreamers(
   streamers: Streamer[],
   now: number,
   activeLogin: string | null = null,
   settings?: Partial<RecommendationSettings>,
+  options: RecommendationOptions = {},
 ): StreamerRecommendation[] {
   const config = normalizeRecommendationSettings(settings);
   if (!config.enabled) return [];
 
+  const kind = options.kind === 'lurk' ? 'lurk' : 'hangout';
+  const excluded = new Set(options.excludedLogins ?? []);
+  if (activeLogin) excluded.add(activeLogin);
   const minRatio = config.minPercent / 100;
   const maxRatio = config.maxPercent / 100;
   const picks: StreamerRecommendation[] = [];
 
   for (const streamer of streamers) {
-    if (!streamer.isLive || streamer.login === activeLogin) continue;
+    if (!streamer.isLive || excluded.has(streamer.login)) continue;
     if (!streamer.avgSeconds || streamer.avgSeconds <= 0) continue;
 
     const started = parseDate(streamer.liveStartedAt);
@@ -51,12 +62,13 @@ export function recommendStreamers(
     if (ratio < minRatio || ratio > maxRatio) continue;
 
     let daysSinceVisit: number | null = null;
-    if (streamer.lastVisitedAt) {
-      const visited = parseDate(streamer.lastVisitedAt);
-      if (visited === null) continue;
-      const sinceVisit = now - visited;
-      if (sinceVisit < config.minDays * DAY_MS) continue;
-      daysSinceVisit = sinceVisit / DAY_MS;
+    const lastTime = kind === 'lurk' ? streamer.lastLurkedAt : streamer.lastVisitedAt;
+    if (lastTime) {
+      const seen = parseDate(lastTime);
+      if (seen === null) continue;
+      const sinceSeen = now - seen;
+      if (sinceSeen < config.minDays * DAY_MS) continue;
+      daysSinceVisit = sinceSeen / DAY_MS;
     } else if (!config.includeNeverVisited) {
       continue;
     }

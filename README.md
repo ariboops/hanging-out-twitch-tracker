@@ -58,7 +58,7 @@ TWITCH_CLIENT_SECRET=your_client_secret
 
 Replace `your_client_id` and `your_client_secret` with the values from your Twitch app. Do not use quotes. Save the file.
 
-Closing the window only hides the app in the tray. Right-click the Hanging Out tray icon and select **Quit**, then open the app again. Sign in, select **Import** in the sidebar, and select **Connect Twitch and import**. Approve access on Twitch.
+Closing the window only hides the app in the tray. Right-click the Hanging Out tray icon and select **Quit**, then open the app again. The sign-in screen shows a **Twitch key check**. It shows **Ready** when `config.env` is found and both keys are read. Sign in, select **Import** in the sidebar, and select **Connect Twitch and import**. Approve access on Twitch.
 
 If Twitch shows a redirect URL error, compare the URL in your Twitch app with the address in the Import window. Every character must match, including `http`, `localhost`, port `43117`, and the path. Do not add a trailing slash.
 
@@ -112,12 +112,13 @@ Builds are not code-signed yet. Windows may show a security warning for the inst
 
 ## Features
 
-- **Watchlist:** Add channels by name or Twitch link. See live status, live timers, average stream length, usual start times, and likely end times.
+- **Watchlist:** Add channels by name or Twitch link. See live status, live timers, average stream length, usual start times, likely end times, and last hangout or lurk times.
 - **Search and sorting:** Search all friends, filter by All, Live now, or Favorites, and choose from six sort orders.
-- **Hangout timer:** Press **Watch** to start a timer, copy a ready-to-paste statement, and mark a visit. Undo up to 10 recent actions.
+- **Hangout and lurk timers:** Press **Watch** to start a hangout timer, copy a ready-to-paste hangout statement, and mark a visit. Press **Lurk** to start a lurk timer in one of two lurk slots. Each lurk slot has its own copyable lurk statement and can end on its own. You can run two lurks when no hangout is active, or one lurk during a hangout. If both lurk slots are busy, pressing **Watch** asks which lurk to replace. Undo up to 10 recent actions.
 - **Follow import:** Connect Twitch to import every channel you follow, or paste up to 500 channel names or links.
+- **Twitch key check:** The sign-in screen and sidebar show whether both Twitch keys were read, and whether the desktop app found `config.env`.
 - **Favorites and alerts:** Star favorites, choose alerts for favorites or everyone, and turn sounds or desktop notifications on or off.
-- **Recap and stream streaks:** See a weekly recap, a 60-day hangout log, and recommendations based on stream length and visit history. Each friend has a stream streak: press **Watch** while they are live to count that stream. Watching the same stream again does not add more, and a live stream that ends without Watch resets the streak. You can also edit a streak's current and best counts, or reset it by hand, from the streak manager in the watchlist snapshot.
+- **Recap, recommendations, and stream streaks:** See a weekly recap with hangout and lurk totals, a 60-day hangout log, and two recommendation lists. The **Recommended hangouts** card uses last hangout history, and **Recommended lurks** uses last lurk history. Both use stream length and your recommendation rules. Each friend has a stream streak: press **Watch** while they are live to count that stream. Watching the same stream again does not add more, and a live stream that ends without Watch resets the streak. You can also edit a streak's current and best counts, or reset it by hand, from the streak manager in the watchlist snapshot.
 - **Personal touches:** Choose from 8 character pictures or 8 color initials, 5 color themes plus System, streamer nicknames, and resizable columns.
 - **Local accounts:** Create an account with a username and password. Add an email to reset a forgotten password by link, or make a one-time recovery code. Back up or restore your watchlist, favorites and stream streaks.
 - **Desktop companion:** Minimizing or closing hides the app in the tray while alerts keep working. On Windows, you can start the app when you sign in.
@@ -253,7 +254,7 @@ build/             App icons for installers
 electron/          Electron main process, preload script, and tray behavior
 src/               React and TypeScript interface
 server/            Express server, Twitch client, EventSub, JSON store, update check
-shared/            Shared helpers for themes, avatars, recap, layout, and recommendations
+shared/            Shared helpers for themes, avatars, recap, layout, recommendations, and lurk slots
 scripts/           Tests and build helpers
 release/           Generated installers (not in git)
 data/              Local JSON database (not in git)

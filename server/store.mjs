@@ -232,28 +232,28 @@ const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 
 const DEMO_MIA = [
-  { login: 'lunarae', favorite: true, visitedAgo: 2 * DAY, streamStreak: { current: 2, best: 2 } },
-  { login: 'mossy_mic', favorite: true, visitedAgo: 12 * DAY },
-  { login: 'pixelpilot', favorite: false, visitedAgo: 6 * HOUR, streamStreak: { current: 3, best: 5 } },
-  { login: 'kettlenerd', favorite: false, visitedAgo: null, streamStreak: { current: 2, best: 4 } },
-  { login: 'novacraft', favorite: false, visitedAgo: 8 * DAY },
-  { login: 'sproutshy', favorite: false, visitedAgo: 1 * DAY },
-  { login: 'bytebaker', favorite: false, visitedAgo: 20 * DAY },
-  { login: 'cloudcuddler', favorite: false, visitedAgo: null },
-  { login: 'orbitollie', favorite: true, visitedAgo: 5 * DAY },
-  { login: 'tavern_tales', favorite: false, visitedAgo: 32 * DAY },
-  { login: 'velvetvolt', favorite: false, visitedAgo: 2 * HOUR },
-  { login: 'whimsycoder', favorite: false, visitedAgo: null },
+  { login: 'lunarae', favorite: true, visitedAgo: 2 * DAY, lurkedAgo: 1 * DAY, streamStreak: { current: 2, best: 2 } },
+  { login: 'mossy_mic', favorite: true, visitedAgo: 12 * DAY, lurkedAgo: 2 * HOUR },
+  { login: 'pixelpilot', favorite: false, visitedAgo: 6 * HOUR, lurkedAgo: 9 * DAY, streamStreak: { current: 3, best: 5 } },
+  { login: 'kettlenerd', favorite: false, visitedAgo: null, lurkedAgo: null, streamStreak: { current: 2, best: 4 } },
+  { login: 'novacraft', favorite: false, visitedAgo: 8 * DAY, lurkedAgo: 10 * DAY },
+  { login: 'sproutshy', favorite: false, visitedAgo: 1 * DAY, lurkedAgo: 8 * DAY },
+  { login: 'bytebaker', favorite: false, visitedAgo: 20 * DAY, lurkedAgo: 25 * DAY },
+  { login: 'cloudcuddler', favorite: false, visitedAgo: null, lurkedAgo: null },
+  { login: 'orbitollie', favorite: true, visitedAgo: 5 * DAY, lurkedAgo: 9 * DAY },
+  { login: 'tavern_tales', favorite: false, visitedAgo: 32 * DAY, lurkedAgo: 40 * DAY },
+  { login: 'velvetvolt', favorite: false, visitedAgo: 2 * HOUR, lurkedAgo: 3 * HOUR },
+  { login: 'whimsycoder', favorite: false, visitedAgo: null, lurkedAgo: null },
 ];
 
 const DEMO_ALEX = [
-  { login: 'lunarae', favorite: false, visitedAgo: 4 * HOUR },
-  { login: 'pixelpilot', favorite: true, visitedAgo: 9 * DAY },
-  { login: 'mossy_mic', favorite: false, visitedAgo: 3 * DAY },
-  { login: 'kettlenerd', favorite: false, visitedAgo: null },
-  { login: 'bytebaker', favorite: true, visitedAgo: 15 * DAY },
-  { login: 'velvetvolt', favorite: false, visitedAgo: 7 * HOUR },
-  { login: 'whimsycoder', favorite: false, visitedAgo: 28 * DAY },
+  { login: 'lunarae', favorite: false, visitedAgo: 4 * HOUR, lurkedAgo: 5 * HOUR },
+  { login: 'pixelpilot', favorite: true, visitedAgo: 9 * DAY, lurkedAgo: 12 * DAY },
+  { login: 'mossy_mic', favorite: false, visitedAgo: 3 * DAY, lurkedAgo: 4 * HOUR },
+  { login: 'kettlenerd', favorite: false, visitedAgo: null, lurkedAgo: null },
+  { login: 'bytebaker', favorite: true, visitedAgo: 15 * DAY, lurkedAgo: 18 * DAY },
+  { login: 'velvetvolt', favorite: false, visitedAgo: 7 * HOUR, lurkedAgo: 20 * HOUR },
+  { login: 'whimsycoder', favorite: false, visitedAgo: 28 * DAY, lurkedAgo: null },
 ];
 
 const DEMO_MIA_HANGOUTS = [
@@ -274,6 +274,7 @@ function watchlistFrom(defs, now) {
       favorite: Boolean(def.favorite),
       addedAt: new Date(now - (defs.length - index) * DAY - 3 * HOUR).toISOString(),
       lastVisitedAt: def.visitedAgo == null ? null : new Date(now - def.visitedAgo).toISOString(),
+      lastLurkedAt: def.lurkedAgo == null ? null : new Date(now - def.lurkedAgo).toISOString(),
     };
     if (def.streamStreak) {
       item.streamStreak = {
@@ -290,8 +291,12 @@ function watchlistFrom(defs, now) {
 function historyFrom(defs, hangouts, now) {
   const events = [];
   for (const def of defs) {
-    if (def.visitedAgo == null) continue;
-    events.push({ type: 'visit', login: def.login, at: new Date(now - def.visitedAgo).toISOString() });
+    if (def.visitedAgo != null) {
+      events.push({ type: 'visit', login: def.login, at: new Date(now - def.visitedAgo).toISOString() });
+    }
+    if (def.lurkedAgo != null) {
+      events.push({ type: 'lurk', login: def.login, at: new Date(now - def.lurkedAgo).toISOString() });
+    }
   }
   for (const hangout of hangouts) {
     events.push({ type: 'hangout', login: hangout.login, at: new Date(now - hangout.startedAgo).toISOString() });
@@ -342,6 +347,7 @@ export function createDemoDb(now = Date.now()) {
     theme: DEFAULT_THEME,
     watchlist: watchlistFrom(DEMO_MIA, now),
     hangout: null,
+    lurks: [null, null],
     history: historyFrom(DEMO_MIA, DEMO_MIA_HANGOUTS, now),
     createdAt: new Date(now - 21 * DAY).toISOString(),
   });
@@ -360,6 +366,7 @@ export function createDemoDb(now = Date.now()) {
     theme: DEFAULT_THEME,
     watchlist: watchlistFrom(DEMO_ALEX, now),
     hangout: { login: 'lunarae', startedAt: new Date(now - 35 * 60 * 1000).toISOString() },
+    lurks: [null, null],
     history: historyFrom(DEMO_ALEX, DEMO_ALEX_HANGOUTS, now),
     createdAt: new Date(now - 9 * DAY).toISOString(),
   });

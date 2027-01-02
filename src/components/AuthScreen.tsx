@@ -15,6 +15,7 @@ import { api, errorMessage } from '../api';
 import { makeAvatar } from '../lib/avatars';
 import type { Meta, ToastTone } from '../types';
 import { AvatarPicker } from './AvatarPicker';
+import { TwitchKeyCheck } from './TwitchKeyCheck';
 
 interface AuthScreenProps {
   meta: Meta;
@@ -320,6 +321,8 @@ export function AuthScreen({ meta, onAuthed, pushToast }: AuthScreenProps) {
             <h2>{heading}</h2>
             <p>{subtitle}</p>
           </div>
+
+          <TwitchKeyCheck meta={meta} />
 
           {!resetToken && !resetMethod && (
             <div className="auth-tabs" role="tablist" aria-label="Account options">

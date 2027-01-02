@@ -1445,6 +1445,9 @@ try {
       envMeta.mode === 'twitch' &&
         envMeta.twitchConfigured === true &&
         envMeta.configFile === configEnvFile &&
+        envMeta.configFileFound === true &&
+        envMeta.twitchClientIdRead === true &&
+        envMeta.twitchClientSecretRead === true &&
         envMeta.callbackUrl === DESKTOP_CALLBACK_URL,
       JSON.stringify(envMeta),
     );
@@ -1497,6 +1500,39 @@ try {
       'host environment keys win over config.env',
       hostMeta.mode === 'twitch' && process.env.TWITCH_CLIENT_ID === 'host-client-id' && process.env.TWITCH_CLIENT_SECRET === 'host-client-secret',
       process.env.TWITCH_CLIENT_ID,
+    );
+    await handle.close();
+    handle = null;
+
+    delete process.env.TWITCH_CLIENT_ID;
+    delete process.env.TWITCH_CLIENT_SECRET;
+    const missingConfigFile = path.join(webDataDir, 'missing-config.env');
+    handle = await startServer({ ...serverOptions, envFile: missingConfigFile });
+    const missingMeta = await readJson(await originalFetch(`${DESKTOP_ORIGIN}/api/meta`));
+    check(
+      'a missing config.env is reported as not found with both keys missing',
+      missingMeta.mode === 'demo' &&
+        missingMeta.twitchConfigured === false &&
+        missingMeta.configFileFound === false &&
+        missingMeta.twitchClientIdRead === false &&
+        missingMeta.twitchClientSecretRead === false &&
+        missingMeta.configFile === missingConfigFile,
+      JSON.stringify(missingMeta),
+    );
+    await handle.close();
+    handle = null;
+
+    fs.writeFileSync(configEnvFile, 'TWITCH_CLIENT_ID=only-client-id\n');
+    handle = await startServer({ ...serverOptions, envFile: configEnvFile });
+    const partialMeta = await readJson(await originalFetch(`${DESKTOP_ORIGIN}/api/meta`));
+    check(
+      'a config.env with one key reports which key was read',
+      partialMeta.mode === 'demo' &&
+        partialMeta.twitchConfigured === false &&
+        partialMeta.configFileFound === true &&
+        partialMeta.twitchClientIdRead === true &&
+        partialMeta.twitchClientSecretRead === false,
+      JSON.stringify(partialMeta),
     );
   } finally {
     if (webHandle) await webHandle.close();

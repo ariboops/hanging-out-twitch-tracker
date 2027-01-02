@@ -44,13 +44,14 @@ const HOUR = 60 * 60 * 1000;
 const now = Date.parse('2026-12-24T12:00:00.000Z');
 const at = (ms) => new Date(ms).toISOString();
 
-check('missing history gives an empty recap', JSON.stringify(summarizeHistory(undefined, now)) === '{"hangouts":0,"friendsVisited":0}');
-check('non-array history gives an empty recap', JSON.stringify(summarizeHistory({ events: [] }, now)) === '{"hangouts":0,"friendsVisited":0}');
+check('missing history gives an empty recap', JSON.stringify(summarizeHistory(undefined, now)) === '{"hangouts":0,"lurks":0,"friendsVisited":0}');
+check('non-array history gives an empty recap', JSON.stringify(summarizeHistory({ events: [] }, now)) === '{"hangouts":0,"lurks":0,"friendsVisited":0}');
 
 const recap = summarizeHistory(
   [
     { type: 'hangout', login: 'a', at: at(now - 2 * DAY) },
     { type: 'visit', login: 'a', at: at(now - 2 * DAY) },
+    { type: 'lurk', login: 'd', at: at(now - 3 * HOUR) },
     { type: 'hangout', login: 'b', at: at(now - 1000) },
     { type: 'visit', login: 'b', at: at(now - 1000) },
     { type: 'visit', login: 'a', at: at(now - 500) },
@@ -59,6 +60,7 @@ const recap = summarizeHistory(
   now,
 );
 check('recap counts each hangout start in the last seven days', recap.hangouts === 2, JSON.stringify(recap));
+check('recap counts each lurk start separately from hangouts and visits', recap.lurks === 1 && recap.friendsVisited === 3, JSON.stringify(recap));
 check('recap counts each friend once even after repeat visits', recap.friendsVisited === 3, JSON.stringify(recap));
 
 check(
@@ -82,7 +84,7 @@ const malformed = summarizeHistory(
   ],
   now,
 );
-check('unknown, empty, and malformed events do not count', malformed.hangouts === 0 && malformed.friendsVisited === 0, JSON.stringify(malformed));
+check('unknown, empty, and malformed events do not count', malformed.hangouts === 0 && malformed.lurks === 0 && malformed.friendsVisited === 0, JSON.stringify(malformed));
 
 const seeded = appendHistory(
   [
@@ -111,6 +113,10 @@ check(
   JSON.stringify({ length: capped.length, first: capped[0]?.login, last: capped.at(-1)?.login }),
 );
 check('invalid history events are ignored', appendHistory([], { type: 'bogus', login: 'a', at: at(now) }, now).length === 0);
+check(
+  'appending a lurk event keeps its type and time',
+  appendHistory([], { type: 'lurk', login: 'a', at: at(now) }, now)[0]?.type === 'lurk',
+);
 
 const legacy = {
   watchlist: [
@@ -179,6 +185,7 @@ const wrapHistory = [
   { type: 'visit', login: 'amy', at: at(wrapNow - 3 * HOUR) },
   { type: 'hangout', login: 'zoe', at: at(wrapNow - 2 * DAY + 300_000) },
   { type: 'hangout', login: 'amy', at: at(wrapNow - 3 * HOUR + 300_000) },
+  { type: 'lurk', login: 'zoe', at: at(wrapNow - 4 * HOUR) },
   { type: 'visit', login: 'old_friend', at: at(wrapNow - 10 * DAY) },
   { type: 'visit', login: 'newbie', at: at(wrapNow - 3 * HOUR + 600_000) },
   null,
@@ -186,8 +193,8 @@ const wrapHistory = [
 ];
 const wrap = weeklyWrap(wrapHistory, wrapNow);
 check(
-  'weekly wrap counts hangouts and friends like the recap',
-  wrap.hangouts === 2 && wrap.friendsVisited === 3,
+  'weekly wrap counts hangouts, lurks and friends like the recap',
+  wrap.hangouts === 2 && wrap.lurks === 1 && wrap.friendsVisited === 3,
   JSON.stringify(wrap),
 );
 check('weekly wrap picks the most visited friend as top friend', wrap.topFriend === 'zoe', JSON.stringify(wrap));
@@ -211,6 +218,7 @@ const emptyWrap = weeklyWrap([], wrapNow);
 check(
   'an empty history gives an empty weekly wrap',
   emptyWrap.hangouts === 0 &&
+    emptyWrap.lurks === 0 &&
     emptyWrap.friendsVisited === 0 &&
     emptyWrap.topFriend === null &&
     emptyWrap.newFriend === null,
@@ -377,7 +385,7 @@ const log = historyLog(wrapHistory, { now: wrapNow, limit: 4 });
 check('hangout log returns newest events first and respects the limit', log.length === 4, JSON.stringify(log));
 check(
   'hangout log keeps the event type, login and ISO time',
-  log.every((event) => ['hangout', 'visit'].includes(event.type) && typeof event.login === 'string' && event.at === new Date(event.at).toISOString()) &&
+  log.every((event) => ['hangout', 'lurk', 'visit'].includes(event.type) && typeof event.login === 'string' && event.at === new Date(event.at).toISOString()) &&
     log.every((event, index) => index === 0 || Date.parse(log[index - 1].at) >= Date.parse(event.at)),
   JSON.stringify(log),
 );
@@ -391,8 +399,8 @@ check('hangout log of missing history is empty', historyLog(undefined, { now: wr
 
 const demo = getDemoAccountPayload(now);
 check(
-  'the demo account seeds 3 hangouts and 5 friends visited this week',
-  demo.weeklyRecap.hangouts === 3 && demo.weeklyRecap.friendsVisited === 5,
+  'the demo account seeds 3 hangouts, 3 lurks and 5 friends visited this week',
+  demo.weeklyRecap.hangouts === 3 && demo.weeklyRecap.lurks === 3 && demo.weeklyRecap.friendsVisited === 5,
   JSON.stringify(demo.weeklyRecap),
 );
 check(
@@ -422,11 +430,17 @@ check(
 const demoAccount = createDemoDb(now).users.find((user) => user.id === 'demo-mia');
 const demoHistory = demoAccount?.history;
 check(
-  'the demo history stores both hangout and visit events',
+  'the demo history stores hangout, lurk and visit events separately',
   Array.isArray(demoHistory) &&
     demoHistory.some((entry) => entry.type === 'hangout') &&
+    demoHistory.some((entry) => entry.type === 'lurk') &&
     demoHistory.some((entry) => entry.type === 'visit'),
   JSON.stringify({ events: demoHistory?.length }),
+);
+check(
+  'the demo account tracks last lurk separately from last hangout',
+  demo.streamers.some((streamer) => streamer.lastLurkedAt && streamer.lastLurkedAt !== streamer.lastVisitedAt),
+  JSON.stringify(demo.streamers.map((s) => [s.login, s.lastVisitedAt, s.lastLurkedAt])),
 );
 
 if (failures.length > 0) {

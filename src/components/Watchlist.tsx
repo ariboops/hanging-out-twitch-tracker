@@ -13,6 +13,7 @@ import {
   Check,
   Eye,
   Flame,
+  Moon,
   Pencil,
   RefreshCw,
   Search,
@@ -43,6 +44,7 @@ import type {
   Hangout,
   JumpRequest,
   LiveSyncState,
+  LurkSlots,
   Streamer,
   ToastTone,
   User,
@@ -52,6 +54,7 @@ interface WatchlistProps {
   user: User;
   streamers: Streamer[];
   hangout: Hangout | null;
+  lurks: LurkSlots;
   now: number;
   mode: AppMode;
   syncing: boolean;
@@ -59,6 +62,7 @@ interface WatchlistProps {
   jumpRequest: JumpRequest | null;
   onSync: () => void;
   onWatch: (login: string) => Promise<void>;
+  onLurk: (login: string) => Promise<void>;
   onVisit: (login: string) => Promise<void>;
   onToggleFavorite: (login: string, favorite: boolean) => Promise<void>;
   onSetNickname: (login: string, nickname: string) => Promise<boolean>;
@@ -82,31 +86,39 @@ const COLUMN_DEFS: ColumnDef[] = [
   {
     key: 'streamer',
     label: 'Streamer & status',
-    min: 250,
+    min: 190,
     max: 640,
     tip: 'Name, live status and details. Click a name to set a nickname.',
   },
-  { key: 'live', label: 'Live for', min: 88, max: 240, tip: 'How long they have been live right now' },
+  { key: 'live', label: 'Live for', min: 82, max: 240, tip: 'How long they have been live right now' },
   {
     key: 'average',
     label: 'Avg stream',
-    min: 120,
+    min: 112,
     max: 260,
     tip: 'Average length of their streams and a likely end time when a live stream nears it',
   },
-  { key: 'visited', label: 'Last visited', min: 110, max: 280, tip: 'The last time you visited this streamer' },
-  { key: 'actions', label: 'Actions', min: 236, max: 360 },
+  {
+    key: 'visited',
+    label: 'Last hangout',
+    min: 124,
+    max: 260,
+    tip: 'The last time you hung out with or visited this streamer',
+  },
+  { key: 'lurked', label: 'Last lurk', min: 96, max: 260, tip: 'The last time you lurked on this streamer' },
+  { key: 'actions', label: 'Actions', min: 256, max: 380 },
 ];
 
 const DEFAULT_WIDTHS: Record<ColumnKey, number> = {
-  streamer: 316,
-  live: 90,
-  average: 122,
-  visited: 110,
-  actions: 236,
+  streamer: 210,
+  live: 84,
+  average: 118,
+  visited: 128,
+  lurked: 104,
+  actions: 256,
 };
 
-const STORAGE_KEY = 'hanging-out:column-widths:v3';
+const STORAGE_KEY = 'hanging-out:column-widths:v4';
 const VIEW_STORAGE_KEY = 'hanging-out:watchlist-view:v1';
 
 const FILTER_TABS: FilterTab[] = ['all', 'live', 'favorites'];
@@ -205,6 +217,7 @@ export function Watchlist({
   user,
   streamers,
   hangout,
+  lurks,
   now,
   mode,
   syncing,
@@ -212,6 +225,7 @@ export function Watchlist({
   jumpRequest,
   onSync,
   onWatch,
+  onLurk,
   onVisit,
   onToggleFavorite,
   onSetNickname,
@@ -608,8 +622,12 @@ export function Watchlist({
                 now={now}
                 gridStyle={gridStyle}
                 isHangout={hangout?.login === streamer.login}
+                lurkSlot={
+                  lurks[0]?.login === streamer.login ? 1 : lurks[1]?.login === streamer.login ? 2 : null
+                }
                 isJumpTarget={highlightedLogin === streamer.login}
                 onWatch={onWatch}
+                onLurk={onLurk}
                 onVisit={onVisit}
                 onToggleFavorite={onToggleFavorite}
                 onSetNickname={onSetNickname}
@@ -652,8 +670,10 @@ interface StreamerRowProps {
   now: number;
   gridStyle: CSSProperties;
   isHangout: boolean;
+  lurkSlot: 1 | 2 | null;
   isJumpTarget: boolean;
   onWatch: (login: string) => Promise<void>;
+  onLurk: (login: string) => Promise<void>;
   onVisit: (login: string) => Promise<void>;
   onToggleFavorite: (login: string, favorite: boolean) => Promise<void>;
   onSetNickname: (login: string, nickname: string) => Promise<boolean>;
@@ -665,8 +685,10 @@ function StreamerRow({
   now,
   gridStyle,
   isHangout,
+  lurkSlot,
   isJumpTarget,
   onWatch,
+  onLurk,
   onVisit,
   onToggleFavorite,
   onSetNickname,
@@ -737,9 +759,9 @@ function StreamerRow({
 
   return (
     <div
-      className={`streamer-row ${isHangout ? 'is-hangout' : ''} ${streamer.isLive ? '' : 'is-offline'} ${
-        isJumpTarget ? 'is-jump-target' : ''
-      }`}
+      className={`streamer-row ${isHangout ? 'is-hangout' : ''} ${lurkSlot ? 'is-lurk' : ''} ${
+        streamer.isLive ? '' : 'is-offline'
+      } ${isJumpTarget ? 'is-jump-target' : ''}`}
       role="row"
       tabIndex={-1}
       style={gridStyle}
@@ -892,6 +914,14 @@ function StreamerRow({
         )}
       </div>
 
+      <div className="cell visited-cell lurked-cell" role="cell" title={streamer.lastLurkedAt ? `Last lurked ${formatExact(streamer.lastLurkedAt)}` : 'Not lurked yet'}>
+        {streamer.lastLurkedAt ? (
+          formatRelative(streamer.lastLurkedAt, now)
+        ) : (
+          <span className="visited-never">Never</span>
+        )}
+      </div>
+
       <div className="cell actions-cell" role="cell">
         <button
           type="button"
@@ -909,6 +939,20 @@ function StreamerRow({
               <Eye size={16} /> Watch
             </>
           )}
+        </button>
+        <button
+          type="button"
+          className={`icon-btn row-action lurk-action ${lurkSlot ? 'is-lurking' : ''}`}
+          onClick={() => void onLurk(streamer.login)}
+          aria-label={lurkSlot ? `${label} is in Lurk ${lurkSlot}` : `Lurk on ${label}`}
+          aria-pressed={Boolean(lurkSlot)}
+          title={
+            lurkSlot
+              ? `Lurking in Lurk ${lurkSlot}. Click to copy your lurk statement again.`
+              : 'Lurk without starting a hangout'
+          }
+        >
+          <Moon size={16} />
         </button>
         <button
           type="button"

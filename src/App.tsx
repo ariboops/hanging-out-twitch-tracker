@@ -13,6 +13,7 @@ import type { SideColumnPrefs } from '../shared/layout.mjs';
 import { THEME_CACHE_KEY, SYSTEM_THEME, normalizeTheme, resolveTheme } from '../shared/themes.mjs';
 import type { ThemeId } from '../shared/themes.mjs';
 import { normalizeRecommendationSettings } from '../shared/recommend-settings.mjs';
+import { lurkSlotsForHangout, normalizeLurks } from '../shared/lurks.mjs';
 import { ApiError, api, errorMessage } from './api';
 import { copyToClipboard } from './lib/clipboard';
 import { streamerName } from './lib/format';
@@ -22,6 +23,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { ImportModal } from './components/ImportModal';
 import { Logo } from './components/Logo';
 import { RecommendCard, RightRail } from './components/RightRail';
+import { ReplaceLurkModal } from './components/ReplaceLurkModal';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { Watchlist } from './components/Watchlist';
@@ -30,6 +32,10 @@ import type {
   HangoutEndResult,
   JumpRequest,
   LiveSyncState,
+  LurkEndResult,
+  LurkResult,
+  LurkSlotNumber,
+  LurkSlots,
   Meta,
   Streamer,
   StreamerResult,
@@ -45,7 +51,8 @@ import type {
 } from './types';
 
 const POLL_INTERVAL_MS = 30_000;
-const EMPTY_RECAP: WeeklyRecap = { hangouts: 0, friendsVisited: 0 };
+const EMPTY_RECAP: WeeklyRecap = { hangouts: 0, lurks: 0, friendsVisited: 0 };
+
 const SIDE_COLUMN_SPECS = { left: LEFT_COLUMN_WIDTH, right: RIGHT_COLUMN_WIDTH } as const;
 type SideColumnKey = keyof typeof SIDE_COLUMN_SPECS;
 
@@ -98,11 +105,13 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [streamers, setStreamers] = useState<Streamer[]>([]);
   const [hangout, setHangout] = useState<Hangout | null>(null);
+  const [lurks, setLurks] = useState<LurkSlots>([null, null]);
   const [now, setNow] = useState(() => Date.now());
   const [liveSync, setLiveSync] = useState<LiveSyncState | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [replaceLurkFor, setReplaceLurkFor] = useState<string | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [undo, setUndo] = useState<UndoState | null>(null);
   const [undoing, setUndoing] = useState(false);
@@ -360,10 +369,12 @@ export default function App() {
     setUser(null);
     setStreamers([]);
     setHangout(null);
+    setLurks([null, null]);
     setLiveSync(null);
     setWeeklyRecap(EMPTY_RECAP);
     setImportOpen(false);
     setSettingsOpen(false);
+    setReplaceLurkFor(null);
     setThemePreview(null);
     setUndo(null);
     setUndoing(false);
@@ -385,6 +396,9 @@ export default function App() {
       setUser(data.user);
       setStreamers(data.streamers);
       setHangout(data.hangout);
+      const nextLurks = normalizeLurks(data.lurks);
+      setLurks(nextLurks);
+      if (nextLurks.filter(Boolean).length < 2) setReplaceLurkFor(null);
       setLiveSync(data.liveSync ?? null);
       setWeeklyRecap(data.weeklyRecap ?? EMPTY_RECAP);
       setUndo(data.undo ?? null);
@@ -490,10 +504,12 @@ export default function App() {
     setUser(null);
     setStreamers([]);
     setHangout(null);
+    setLurks([null, null]);
     setLiveSync(null);
     setWeeklyRecap(EMPTY_RECAP);
     setImportOpen(false);
     setSettingsOpen(false);
+    setReplaceLurkFor(null);
     setThemePreview(null);
     setUndo(null);
     setUndoing(false);
@@ -585,15 +601,25 @@ export default function App() {
   }, [user?.id, user?.launchAtLogin]);
 
   const handleWatch = useCallback(
-    async (login: string) => {
+    async (login: string, replaceSlot?: LurkSlotNumber) => {
+      const plan = lurkSlotsForHangout(lurks, login, replaceSlot ?? null);
+      if (replaceSlot === undefined && plan.error === 'replace-required') {
+        setReplaceLurkFor(login);
+        return;
+      }
+      if (replaceSlot !== undefined) setReplaceLurkFor(null);
       lastMutationRef.current = Date.now();
       try {
-        const response = await api<WatchResult>(`/watchlist/${encodeURIComponent(login)}/watch`, { method: 'POST' });
+        const response = await api<WatchResult>(`/watchlist/${encodeURIComponent(login)}/watch`, {
+          method: 'POST',
+          ...(replaceSlot === undefined ? {} : { body: { replaceSlot } }),
+        });
         const wasSameHangout = hangoutRef.current?.login === login;
         setStreamers((previous) =>
           previous.map((streamer) => (streamer.login === login ? response.streamer : streamer)),
         );
         setHangout(response.hangout);
+        setLurks(normalizeLurks(response.lurks));
         hangoutRef.current = response.hangout;
         lastMutationRef.current = Date.now();
         setUndo(response.undo);
@@ -602,11 +628,13 @@ export default function App() {
         const copied = await copyToClipboard(response.statement);
         const name = streamerName(response.streamer);
         const undoButton = response.undo ? undoAction() : undefined;
+        const hangoutMessage =
+          replaceSlot === undefined ? `Hanging out with ${name}.` : `Hanging out with ${name} in place of Lurk ${replaceSlot}.`;
         if (copied) {
           pushToast(
             wasSameHangout
               ? `Visit marked and statement copied. The timer keeps going.`
-              : `Hanging out with ${name}. Statement copied and visit marked.`,
+              : `${hangoutMessage} Statement copied and visit marked.`,
             'success',
             undoButton,
           );
@@ -614,7 +642,7 @@ export default function App() {
           pushToast(
             wasSameHangout
               ? 'Visit marked. Use Copy in the sidebar to copy your statement.'
-              : `Hanging out with ${name}. Use Copy in the sidebar for your statement.`,
+              : `${hangoutMessage} Use Copy in the sidebar for your statement.`,
             'info',
             undoButton,
           );
@@ -623,7 +651,78 @@ export default function App() {
         handleActionError(error);
       }
     },
+    [handleActionError, lurks, pushToast, undoAction],
+  );
+
+  const handleLurk = useCallback(
+    async (login: string) => {
+      lastMutationRef.current = Date.now();
+      try {
+        const response = await api<LurkResult>(`/watchlist/${encodeURIComponent(login)}/lurk`, {
+          method: 'POST',
+        });
+        setStreamers((previous) =>
+          previous.map((streamer) => (streamer.login === login ? response.streamer : streamer)),
+        );
+        setLurks(normalizeLurks(response.lurks));
+        lastMutationRef.current = Date.now();
+        setUndo(response.undo);
+        setWeeklyRecap(response.weeklyRecap);
+
+        const copied = await copyToClipboard(response.statement);
+        const name = streamerName(response.streamer);
+        const slotLabel = `Lurk ${response.lurkSlot}`;
+        if (response.alreadyLurking) {
+          pushToast(
+            copied
+              ? `Already lurking on ${name} in ${slotLabel}. Statement copied. The timer keeps going.`
+              : `Already lurking on ${name} in ${slotLabel}. The timer keeps going.`,
+            'info',
+          );
+        } else {
+          const undoButton = response.undo ? undoAction() : undefined;
+          if (copied) {
+            pushToast(`Lurking on ${name} in ${slotLabel}. Statement copied.`, 'success', undoButton);
+          } else {
+            pushToast(
+              `Lurking on ${name} in ${slotLabel}. Use Copy in the sidebar for your statement.`,
+              'info',
+              undoButton,
+            );
+          }
+        }
+      } catch (error) {
+        handleActionError(error);
+      }
+    },
     [handleActionError, pushToast, undoAction],
+  );
+
+  const handleEndLurk = useCallback(
+    async (slot: LurkSlotNumber) => {
+      lastMutationRef.current = Date.now();
+      try {
+        const response = await api<LurkEndResult>(`/lurk/${slot}/end`, { method: 'POST' });
+        setLurks(normalizeLurks(response.lurks));
+        lastMutationRef.current = Date.now();
+        setUndo(response.undo);
+        pushToast(`Lurk ${slot} ended. The timer stopped.`, 'info', response.undo ? undoAction() : undefined);
+      } catch (error) {
+        handleActionError(error);
+      }
+    },
+    [handleActionError, pushToast, undoAction],
+  );
+
+  const handleCopyLurkStatement = useCallback(
+    async (login: string) => {
+      const statement = `currently lurking at https://twitch.tv/${login}`;
+      const copied = await copyToClipboard(statement);
+      if (copied) pushToast('Lurk statement copied to your clipboard.', 'success');
+      else pushToast('Could not copy automatically. Select the lurk statement text and copy it.', 'error');
+      return copied;
+    },
+    [pushToast],
   );
 
   const handleJumpToStreamer = useCallback((login: string) => {
@@ -898,14 +997,19 @@ export default function App() {
       ) : (
         <div className="app-shell" style={sideVars}>
           <Sidebar
+            meta={meta}
             user={user}
             hangout={hangout}
             streamer={hangoutStreamer}
+            streamers={streamers}
+            lurks={lurks}
             now={now}
             undoLabel={undo?.label ?? null}
             undoing={undoing}
             onCopy={handleCopyStatement}
+            onCopyLurk={handleCopyLurkStatement}
             onEndHangout={handleEndHangout}
+            onEndLurk={handleEndLurk}
             onAddStreamer={handleAddStreamer}
             onOpenImport={() => setImportOpen(true)}
             onUndo={handleUndo}
@@ -934,9 +1038,11 @@ export default function App() {
               <RecommendCard
                 streamers={streamers}
                 hangout={hangout}
+                lurks={lurks}
                 now={now}
                 recommendations={user.recommendations}
                 onWatch={handleWatch}
+                onLurk={handleLurk}
                 onJump={handleJumpToStreamer}
               />
             </div>
@@ -945,12 +1051,14 @@ export default function App() {
             user={user}
             streamers={streamers}
             hangout={hangout}
+            lurks={lurks}
             now={now}
             mode={meta.mode}
             syncing={syncing}
             liveSync={liveSync}
             onSync={() => void handleSync()}
             onWatch={handleWatch}
+            onLurk={handleLurk}
             onVisit={handleVisit}
             onToggleFavorite={handleToggleFavorite}
             onSetNickname={handleSetNickname}
@@ -979,11 +1087,13 @@ export default function App() {
           <RightRail
             streamers={streamers}
             hangout={hangout}
+            lurks={lurks}
             now={now}
             recommendations={user.recommendations}
             showRecommendations={!narrowRail}
             weeklyRecap={weeklyRecap}
             onWatch={handleWatch}
+            onLurk={handleLurk}
             onJump={handleJumpToStreamer}
             onResetStreak={handleResetStreak}
             onEditStreak={handleEditStreak}
@@ -1014,6 +1124,16 @@ export default function App() {
             onDemoData={applyData}
             onUndo={() => void handleUndo()}
             pushToast={pushToast}
+          />
+          <ReplaceLurkModal
+            targetLogin={replaceLurkFor}
+            streamers={streamers}
+            lurks={lurks}
+            onCancel={() => setReplaceLurkFor(null)}
+            onReplace={(login, slot) => {
+              setReplaceLurkFor(null);
+              void handleWatch(login, slot);
+            }}
           />
         </div>
       )}

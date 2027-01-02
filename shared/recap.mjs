@@ -1,5 +1,5 @@
 // Weekly recap history. Each user keeps a small list of timestamped events:
-// "hangout" marks the start of a hangout, and "visit" marks a friend visit.
+// "hangout" marks the start of a hangout, "lurk" marks the start of a lurk, and "visit" marks a friend visit.
 export const RECAP_WINDOW_DAYS = 7;
 export const RECAP_WINDOW_MS = RECAP_WINDOW_DAYS * 24 * 60 * 60 * 1000;
 export const HISTORY_RETENTION_DAYS = 60;
@@ -21,18 +21,20 @@ export function recapWindowStart(now = Date.now(), range = 'rolling') {
   return now - RECAP_WINDOW_MS;
 }
 
+const EVENT_TYPES = new Set(['hangout', 'lurk', 'visit']);
+
 function readEvent(entry, now) {
   if (!entry || typeof entry !== 'object') return null;
   const at = Date.parse(entry.at);
   if (!Number.isFinite(at) || at > now) return null;
-  if (entry.type !== 'hangout' && entry.type !== 'visit') return null;
+  if (!EVENT_TYPES.has(entry.type)) return null;
   if (typeof entry.login !== 'string' || !entry.login) return null;
   return { type: entry.type, login: entry.login, at, iso: new Date(at).toISOString() };
 }
 
-/** Count hangouts started and unique friends visited in the recap window. */
+/** Count hangouts started, lurks started, and unique friends visited in the recap window. */
 export function summarizeHistory(history, now = Date.now(), range = 'rolling') {
-  const recap = { hangouts: 0, friendsVisited: 0 };
+  const recap = { hangouts: 0, lurks: 0, friendsVisited: 0 };
   if (!Array.isArray(history)) return recap;
   const cutoff = recapWindowStart(now, range);
   const friends = new Set();
@@ -40,6 +42,7 @@ export function summarizeHistory(history, now = Date.now(), range = 'rolling') {
     const event = readEvent(entry, now);
     if (!event || event.at < cutoff) continue;
     if (event.type === 'hangout') recap.hangouts += 1;
+    else if (event.type === 'lurk') recap.lurks += 1;
     else friends.add(event.login);
   }
   recap.friendsVisited = friends.size;
@@ -52,6 +55,7 @@ export function weeklyWrap(history, now = Date.now(), { range = 'rolling' } = {}
   const cutoff = recapWindowStart(now, normalizedRange);
   const wrap = {
     hangouts: 0,
+    lurks: 0,
     friendsVisited: 0,
     topFriend: null,
     newFriend: null,
@@ -72,6 +76,8 @@ export function weeklyWrap(history, now = Date.now(), { range = 'rolling' } = {}
     if (event.at < cutoff) continue;
     if (event.type === 'hangout') {
       wrap.hangouts += 1;
+    } else if (event.type === 'lurk') {
+      wrap.lurks += 1;
     } else {
       friends.add(event.login);
       visitCounts.set(event.login, (visitCounts.get(event.login) ?? 0) + 1);
@@ -120,7 +126,7 @@ export function appendHistory(history, event, now = Date.now()) {
   });
   if (
     event &&
-    (event.type === 'hangout' || event.type === 'visit') &&
+    EVENT_TYPES.has(event.type) &&
     typeof event.login === 'string' &&
     event.login
   ) {

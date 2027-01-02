@@ -42,6 +42,7 @@ window.isSecureContext = true;
 const now = Date.now();
 const { user, streamers, weeklyRecap: initialRecap } = getDemoAccountPayload(now);
 let hangout = null;
+let lurks = [null, null];
 let weeklyRecap = initialRecap;
 let preWatchSnapshot = null;
 const apiCalls = [];
@@ -84,6 +85,7 @@ globalThis.fetch = async (input, init = {}) => {
       user,
       streamers,
       hangout,
+      lurks,
       weeklyRecap: { ...weeklyRecap, range: user.recapRange },
       mode: 'demo',
       liveSync: null,
@@ -140,6 +142,7 @@ globalThis.fetch = async (input, init = {}) => {
     return jsonResponse(200, {
       streamer: streamers[index],
       hangout,
+      lurks,
       statement: `currently hanging out at https://twitch.tv/${login}`,
       undo: { label: `Watched ${streamers[index].displayName}` },
       weeklyRecap,
@@ -233,7 +236,7 @@ try {
       .trim();
   check(
     'the watchlist snapshot shows the weekly recap',
-    recapText() === '3 hangouts this week · 5 friends visited.',
+    recapText() === '3 hangouts this week · 3 lurks · 5 friends visited.',
     recapText(),
   );
   check(
@@ -514,7 +517,7 @@ try {
       (node.textContent ?? '').replace(/\s+/g, ' ').trim(),
     );
 
-  const liveTab = [...container.querySelectorAll('[role="tab"]')].find((button) =>
+  const liveTab = [...container.querySelectorAll('.list-toolbar [role="tab"]')].find((button) =>
     button.textContent.trim().startsWith('Live now'),
   );
   const sortSelect = container.querySelector('select[aria-label="Sort watchlist"]');
@@ -527,7 +530,7 @@ try {
   });
   const expectedLiveOrder = ['Mossy Mic', 'Nova Craft', 'Kettle Nerd', 'Luna Rae', 'Pixel Pilot'];
   await waitFor(() => {
-    const activeTab = container.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? '';
+    const activeTab = container.querySelector('.list-toolbar [role="tab"][aria-selected="true"]')?.textContent ?? '';
     const select = container.querySelector('select[aria-label="Sort watchlist"]');
     return (
       activeTab.includes('Live now') &&
@@ -548,7 +551,7 @@ try {
 
   await mountApp();
   await waitFor(() => {
-    const activeTab = container.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? '';
+    const activeTab = container.querySelector('.list-toolbar [role="tab"][aria-selected="true"]')?.textContent ?? '';
     const select = container.querySelector('select[aria-label="Sort watchlist"]');
     return (
       activeTab.includes('Live now') &&
@@ -559,7 +562,7 @@ try {
   const restoredSort = container.querySelector('select[aria-label="Sort watchlist"]')?.value;
   check(
     'a refresh restores the selected tab and sort order',
-    (container.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? '').includes('Live now') &&
+    (container.querySelector('.list-toolbar [role="tab"][aria-selected="true"]')?.textContent ?? '').includes('Live now') &&
       restoredSort === 'longest-live' &&
       JSON.stringify(visibleRowNames()) === JSON.stringify(expectedLiveOrder),
     JSON.stringify({ restoredSort, rows: visibleRowNames() }),
@@ -567,7 +570,7 @@ try {
 
   const waitForDefaultView = () =>
     waitFor(() => {
-      const activeTab = container.querySelector('[role="tab"][aria-selected="true"]')?.textContent ?? '';
+      const activeTab = container.querySelector('.list-toolbar [role="tab"][aria-selected="true"]')?.textContent ?? '';
       const select = container.querySelector('select[aria-label="Sort watchlist"]');
       return (
         activeTab.startsWith('All') &&
@@ -656,7 +659,7 @@ try {
       row?.classList.contains('is-jump-target') &&
       document.activeElement === row &&
       search.value === '' &&
-      container.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim().startsWith('All')
+      container.querySelector('.list-toolbar [role="tab"][aria-selected="true"]')?.textContent.trim().startsWith('All')
     );
   }, 'jump to reveal and highlight Kettle Nerd');
   window.HTMLElement.prototype.getBoundingClientRect = originalRowRect;
@@ -665,7 +668,7 @@ try {
     highlighted: jumpRow.classList.contains('is-jump-target'),
     focused: document.activeElement === jumpRow,
     search: search.value,
-    selectedTab: container.querySelector('[role="tab"][aria-selected="true"]')?.textContent.trim(),
+    selectedTab: container.querySelector('.list-toolbar [role="tab"][aria-selected="true"]')?.textContent.trim(),
     hangoutStarted: Boolean(container.querySelector('.hangout-card')) || Boolean(hangout),
     watchRequests: apiCalls.filter((call) => /^POST \/api\/watchlist\/[^/]+\/watch$/.test(call)).length,
     containerScrolls,
@@ -726,12 +729,12 @@ try {
     JSON.stringify(watchState.picks),
   );
   await waitFor(
-    () => recapText() === '4 hangouts this week · 6 friends visited.',
+    () => recapText() === '4 hangouts this week · 3 lurks · 6 friends visited.',
     'the weekly recap to update after watching Nova Craft',
   );
   check(
     'watching a new friend updates the weekly recap',
-    recapText() === '4 hangouts this week · 6 friends visited.',
+    recapText() === '4 hangouts this week · 3 lurks · 6 friends visited.',
     recapText(),
   );
 
@@ -743,7 +746,7 @@ try {
     () =>
       apiCalls.includes('POST /api/undo') &&
       !container.querySelector('.hangout-card') &&
-      recapText() === '3 hangouts this week · 5 friends visited.',
+      recapText() === '3 hangouts this week · 3 lurks · 5 friends visited.',
     'Undo to restore the state before watching',
   );
   check(
@@ -759,7 +762,7 @@ try {
   await waitFor(
     () =>
       container.querySelector('.streamer-row[data-login="novacraft"]')?.classList.contains('is-hangout') &&
-      recapText() === '4 hangouts this week · 6 friends visited.',
+      recapText() === '4 hangouts this week · 3 lurks · 6 friends visited.',
     'Nova Craft to be watched again after undo',
   );
 
@@ -777,7 +780,7 @@ try {
         (window.Node?.DOCUMENT_POSITION_FOLLOWING ?? 4),
     );
   const listSearch = container.querySelector('input[type="search"]');
-  const listTab = container.querySelector('[role="tab"]');
+  const listTab = container.querySelector('.list-toolbar [role="tab"]');
   const listRowButton = container.querySelector('.streamer-row .row-action');
   const sidebarButton = container.querySelector('.side-action-btn');
   const stylesSource = readFileSync(path.join(ROOT, 'src/styles.css'), 'utf8');
@@ -1084,7 +1087,7 @@ try {
     cardGone: !container.querySelector('.rail-recommend-card'),
     recentHangouts: Boolean(container.querySelector('.rail-card[aria-label="Recent hangouts"]')),
     watchlistVisible: Boolean(container.querySelector('.streamer-row[data-login="mossy_mic"]')),
-    recapStillVisible: recapText() === '4 hangouts this week · 6 friends visited.',
+    recapStillVisible: recapText() === '4 hangouts this week · 3 lurks · 6 friends visited.',
     recapNote: container.querySelector('.rail-recap-note')?.textContent ?? '',
     recapTips: [...container.querySelectorAll('.rail-wrap-tip')].map((item) => item.getAttribute('title') ?? ''),
     savedRecapRange: apiBodies[1]?.body?.recapRange,

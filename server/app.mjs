@@ -10,6 +10,7 @@ import { Store, createDemoDb, emptyDb } from './store.mjs';
 import { makeAvatar, AVATAR_SEED_COUNT } from '../shared/avatars.mjs';
 import { publicUser, serializeStreamer, serializeStreamers } from '../shared/payload.mjs';
 import { NICKNAME_MAX, normalizeNickname, streamerLabel } from '../shared/nickname.mjs';
+import { lurkCapacity, lurkSlotsForHangout, normalizeLurks } from '../shared/lurks.mjs';
 import {
   HISTORY_LIMIT,
   HISTORY_RETENTION_DAYS,
@@ -222,6 +223,12 @@ function watchItemLabel(item, channel) {
   return streamerLabel({ displayName: channel?.displayName || item?.login || '', nickname: item?.nickname });
 }
 
+/** Active lurk slots whose streamers are still on the watchlist. */
+function activeLurks(user) {
+  const watched = new Set((user.watchlist || []).map((item) => item.login));
+  return normalizeLurks(user.lurks).map((slot) => (slot && watched.has(slot.login) ? slot : null));
+}
+
 function newChannel(login, { displayName, avatarSeed = 0 } = {}) {
   const name = displayName || login;
   return {
@@ -251,6 +258,7 @@ function payloadFor(db, user) {
   return {
     streamers: serializeStreamers(db.channels, user.watchlist),
     hangout: hasHangout,
+    lurks: activeLurks(user),
     user: publicUser(user),
     weeklyRecap: weeklyWrap(user.history, Date.now(), { range: normalizeRecapRange(user.recapRange) }),
     mode: mode(),
@@ -527,6 +535,7 @@ function buildApi(app, store, runtime) {
       label,
       watchlist: user.watchlist.map((item) => ({ ...item })),
       hangout: user.hangout ? { ...user.hangout } : null,
+      lurks: normalizeLurks(user.lurks),
       history: Array.isArray(user.history) ? user.history.map((entry) => ({ ...entry })) : [],
       expiresAt: now + UNDO_WINDOW_MS,
     };
@@ -741,9 +750,13 @@ function buildApi(app, store, runtime) {
 
   // ---------- Public metadata ----------
   app.get('/api/meta', (req, res) => {
+    const keys = twitch.twitchKeyState();
     res.json({
       mode: mode(),
-      twitchConfigured: twitch.twitchConfigured(),
+      twitchConfigured: keys.clientId && keys.clientSecret,
+      twitchClientIdRead: keys.clientId,
+      twitchClientSecretRead: keys.clientSecret,
+      configFileFound: runtime.configFileFound,
       demoAvailable: demoAvailable(),
       desktop: Boolean(runtime.desktopOrigin),
       callbackUrl: `${getImportOrigin(req)}${TWITCH_CALLBACK_PATH}`,
@@ -798,6 +811,7 @@ function buildApi(app, store, runtime) {
         recoveryCodeHash: null,
         watchlist: [],
         hangout: null,
+        lurks: [null, null],
         history: [],
         createdAt: new Date().toISOString(),
       };
@@ -1177,6 +1191,7 @@ function buildApi(app, store, runtime) {
         favorite: false,
         addedAt: new Date().toISOString(),
         lastVisitedAt: null,
+        lastLurkedAt: null,
       };
       rememberUndo(user, `Added ${watchItemLabel(item, channel)}`);
       user.watchlist.push(item);
@@ -1251,7 +1266,7 @@ function buildApi(app, store, runtime) {
             liveStream: liveMap.get(login) || null,
             syncedAt: nowIso,
           });
-          user.watchlist.push({ login, favorite: false, addedAt: nowIso, lastVisitedAt: null });
+          user.watchlist.push({ login, favorite: false, addedAt: nowIso, lastVisitedAt: null, lastLurkedAt: null });
           added.push(login);
         }
       } else {
@@ -1267,7 +1282,7 @@ function buildApi(app, store, runtime) {
               avatarSeed: login.length,
             });
           }
-          user.watchlist.push({ login, favorite: false, addedAt: nowIso, lastVisitedAt: null });
+          user.watchlist.push({ login, favorite: false, addedAt: nowIso, lastVisitedAt: null, lastLurkedAt: null });
           added.push(login);
         }
       }
@@ -1407,7 +1422,13 @@ function buildApi(app, store, runtime) {
             });
           }
         }
-        const newItem = { login: entry.login, favorite: entry.favorite, addedAt: nowIso, lastVisitedAt: null };
+        const newItem = {
+          login: entry.login,
+          favorite: entry.favorite,
+          addedAt: nowIso,
+          lastVisitedAt: null,
+          lastLurkedAt: null,
+        };
         if (entry.nickname) newItem.nickname = entry.nickname;
         if (entry.hasStreak) newItem.streamStreak = entry.streamStreak;
         user.watchlist.push(newItem);
@@ -1432,9 +1453,27 @@ function buildApi(app, store, runtime) {
       if (!item || !channel) throw httpError(404, 'That streamer is not on your watchlist.');
       const nowMs = Date.now();
       const nowIso = new Date(nowMs).toISOString();
+      const rawReplaceSlot = req.body?.replaceSlot;
+      let replaceSlot = null;
+      if (rawReplaceSlot !== undefined && rawReplaceSlot !== null) {
+        if (rawReplaceSlot !== 1 && rawReplaceSlot !== 2) throw httpError(400, 'Lurk slot must be 1 or 2.');
+        replaceSlot = rawReplaceSlot;
+      }
+
+      const startsHangout = !user.hangout || user.hangout.login !== login;
+      let nextLurks = activeLurks(user);
+      if (startsHangout) {
+        const plan = lurkSlotsForHangout(nextLurks, login, replaceSlot);
+        if (plan.error === 'empty-slot') throw httpError(409, `Lurk ${replaceSlot} is already empty.`);
+        if (plan.error === 'replace-required') {
+          throw httpError(409, 'Two lurks are active. Choose which lurk to replace when you start a hangout.');
+        }
+        nextLurks = plan.lurks;
+      }
       rememberUndo(user, `Watched ${watchItemLabel(item, channel)}`);
       item.lastVisitedAt = nowIso;
-      if (!user.hangout || user.hangout.login !== login) {
+      if (startsHangout) {
+        user.lurks = nextLurks;
         user.hangout = { login, startedAt: nowIso };
         noteHistory(user, 'hangout', login, nowMs);
       }
@@ -1446,6 +1485,7 @@ function buildApi(app, store, runtime) {
       res.json({
         ...streamerActionResponse(user, channel, item, nowMs),
         hangout: user.hangout,
+        lurks: activeLurks(user),
         statement: `currently hanging out at https://twitch.tv/${login}`,
       });
     } catch (error) {
@@ -1466,6 +1506,85 @@ function buildApi(app, store, runtime) {
       noteHistory(user, 'visit', login, nowMs);
       store.save();
       res.json(streamerActionResponse(user, channel, item, nowMs));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/watchlist/:login/lurk', requireAuth, (req, res, next) => {
+    try {
+      const login = String(req.params.login || '').toLowerCase();
+      const user = req.user;
+      const item = findItem(user, login);
+      const channel = db().channels[login];
+      if (!item || !channel) throw httpError(404, 'That streamer is not on your watchlist.');
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const current = activeLurks(user);
+      const statement = `currently lurking at https://twitch.tv/${login}`;
+
+      if (user.hangout?.login === login) {
+        throw httpError(409, 'You are already hanging out with this streamer. End the hangout before you lurk.');
+      }
+
+      const existingSlot = current.findIndex((lurk) => lurk?.login === login);
+      if (existingSlot >= 0) {
+        res.json({
+          alreadyLurking: true,
+          lurkSlot: existingSlot + 1,
+          lurks: current,
+          ...streamerActionResponse(user, channel, item, nowMs),
+          statement,
+        });
+        return;
+      }
+
+      const activeCount = current.filter(Boolean).length;
+      if (lurkCapacity(Boolean(user.hangout), activeCount) === 0) {
+        throw httpError(
+          409,
+          user.hangout
+            ? 'You can hang out and lurk on only one other stream. End your lurk first.'
+            : 'Both lurk slots are full. End one lurk first.',
+        );
+      }
+      const slot = current[0] === null ? 0 : 1;
+
+      rememberUndo(user, `Lurked on ${watchItemLabel(item, channel)}`);
+      const next = current.map((lurk) => (lurk ? { ...lurk } : null));
+      next[slot] = { login, startedAt: nowIso };
+      user.lurks = next;
+      item.lastLurkedAt = nowIso;
+      noteHistory(user, 'lurk', login, nowMs);
+      store.save();
+      res.json({
+        alreadyLurking: false,
+        lurkSlot: slot + 1,
+        lurks: activeLurks(user),
+        ...streamerActionResponse(user, channel, item, nowMs),
+        statement,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post('/api/lurk/:slot/end', requireAuth, (req, res, next) => {
+    try {
+      const slotNumber = Number(req.params.slot);
+      if (slotNumber !== 1 && slotNumber !== 2) throw httpError(400, 'Lurk slot must be 1 or 2.');
+      const user = req.user;
+      const current = activeLurks(user);
+      const entry = current[slotNumber - 1];
+      if (!entry) throw httpError(409, `Lurk ${slotNumber} is already empty.`);
+      const item = findItem(user, entry.login);
+      const channel = db().channels[entry.login];
+      rememberUndo(user, `Ended lurk on ${watchItemLabel(item, channel)}`);
+      const next = current.map((lurk) => (lurk ? { ...lurk } : null));
+      next[slotNumber - 1] = null;
+      user.lurks = next;
+      store.save();
+      res.json({ lurks: activeLurks(user), undo: currentUndo(user.id) });
     } catch (error) {
       next(error);
     }
@@ -1565,6 +1684,7 @@ function buildApi(app, store, runtime) {
       rememberUndo(user, `Removed ${watchItemLabel(item, channel)}`);
       user.watchlist.splice(index, 1);
       if (user.hangout?.login === login) user.hangout = null;
+      user.lurks = activeLurks(user);
       store.save();
       refreshLiveSubscriptions();
       res.json({ removed: login, ...payloadWithUndo(user) });
@@ -1596,6 +1716,7 @@ function buildApi(app, store, runtime) {
       else undoSnapshots.set(user.id, stack);
       user.watchlist = snapshot.watchlist.map((item) => ({ ...item }));
       user.hangout = snapshot.hangout ? { ...snapshot.hangout } : null;
+      user.lurks = normalizeLurks(snapshot.lurks);
       user.history = Array.isArray(snapshot.history) ? snapshot.history.map((entry) => ({ ...entry })) : [];
       store.save();
       refreshLiveSubscriptions();
@@ -1775,7 +1896,13 @@ function buildApi(app, store, runtime) {
           liveStream: liveMap ? liveMap.get(login) || null : undefined,
           syncedAt: nowIso,
         });
-        localUser.watchlist.push({ login, favorite: false, addedAt: nowIso, lastVisitedAt: null });
+        localUser.watchlist.push({
+          login,
+          favorite: false,
+          addedAt: nowIso,
+          lastVisitedAt: null,
+          lastLurkedAt: null,
+        });
         added.push(login);
       }
 
@@ -1808,6 +1935,7 @@ export async function startServer({
 } = {}) {
   const resolvedEnvFile = typeof envFile === 'string' && envFile.trim() ? path.resolve(envFile) : null;
   loadDotEnv(resolvedEnvFile);
+  const configFileFound = Boolean(resolvedEnvFile && fs.existsSync(resolvedEnvFile));
   const fixedDesktopOrigin = desktopOrigin ? cleanOrigin(desktopOrigin) : null;
   if (desktopOrigin && !fixedDesktopOrigin) {
     throw new Error('desktopOrigin must be a plain http(s) origin, such as http://localhost:43117.');
@@ -1836,6 +1964,7 @@ export async function startServer({
   const runtime = {
     desktopOrigin: fixedDesktopOrigin,
     envFile: resolvedEnvFile,
+    configFileFound,
     syncRealChannels: null,
     enqueueAveragesForUser: null,
     syncPromise: null,

@@ -29,6 +29,7 @@ export function serializeStreamer(channel, item) {
     favorite: Boolean(item.favorite),
     addedAt: item.addedAt,
     lastVisitedAt: item.lastVisitedAt || null,
+    lastLurkedAt: item.lastLurkedAt || null,
     streamStreak: streamStreak.current,
     streamStreakBest: streamStreak.best,
   };

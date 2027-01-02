@@ -97,6 +97,7 @@ let user = demo.user;
 let streamers = demo.streamers;
 let weeklyRecap = demo.weeklyRecap;
 let hangout = null;
+let lurks = [null, null];
 let undo = null;
 const undoStack = [];
 const nicknameRequests = [];
@@ -128,6 +129,7 @@ function payload() {
     user,
     streamers,
     hangout,
+    lurks,
     weeklyRecap: { ...weeklyRecap, range: user.recapRange },
     mode: 'demo',
     liveSync: null,
@@ -139,6 +141,7 @@ function saveSnapshot(label) {
   undoStack.push({
     label,
     hangout: hangout ? { ...hangout } : null,
+    lurks: lurks.map((lurk) => (lurk ? { ...lurk } : null)),
     streamers: cloneStreamers(),
     weeklyRecap: { ...weeklyRecap },
   });
@@ -154,6 +157,9 @@ globalThis.fetch = async (input, init = {}) => {
     return jsonResponse(200, {
       mode: 'demo',
       twitchConfigured: false,
+      twitchClientIdRead: false,
+      twitchClientSecretRead: false,
+      configFileFound: false,
       demoAvailable: true,
       desktop: false,
       callbackUrl: 'http://127.0.0.1:4173/api/twitch/import/callback',
@@ -177,6 +183,7 @@ globalThis.fetch = async (input, init = {}) => {
     const restored = undoStack.pop();
     undo = undoStack.length > 0 ? { label: undoStack[undoStack.length - 1].label } : null;
     hangout = restored.hangout;
+    lurks = restored.lurks ?? [null, null];
     streamers = restored.streamers;
     weeklyRecap = restored.weeklyRecap;
     return jsonResponse(200, { undone: true, undoneLabel: restored.label, ...payload() });
@@ -195,14 +202,39 @@ globalThis.fetch = async (input, init = {}) => {
     const index = streamers.findIndex((streamer) => streamer.login === login);
     if (index < 0) return jsonResponse(404, { error: 'Streamer not found.' });
     const watched = streamers[index];
+    const body = JSON.parse(init.body || '{}');
+    const rawReplaceSlot = body.replaceSlot;
+    let replaceSlot = null;
+    if (rawReplaceSlot !== undefined && rawReplaceSlot !== null) {
+      if (rawReplaceSlot !== 1 && rawReplaceSlot !== 2) {
+        return jsonResponse(400, { error: 'Lurk slot must be 1 or 2.' });
+      }
+      replaceSlot = rawReplaceSlot;
+    }
     const visitedThisWeek =
       Boolean(watched.lastVisitedAt) && now - Date.parse(watched.lastVisitedAt) <= RECAP_WINDOW_MS;
     const startsHangout = !hangout || hangout.login !== login;
+    let nextLurks = lurks.map((lurk) => (lurk ? { ...lurk } : null));
+    if (startsHangout) {
+      if (replaceSlot !== null) {
+        if (!nextLurks[replaceSlot - 1]) {
+          return jsonResponse(409, { error: `Lurk ${replaceSlot} is already empty.` });
+        }
+        nextLurks = nextLurks.map((lurk, lurkIndex) => (lurkIndex === replaceSlot - 1 ? null : lurk));
+      }
+      nextLurks = nextLurks.map((lurk) => (lurk?.login === login ? null : lurk));
+      if (nextLurks.filter(Boolean).length > 1) {
+        return jsonResponse(409, {
+          error: 'Two lurks are active. Choose which lurk to replace when you start a hangout.',
+        });
+      }
+    }
     saveSnapshot(`Watched ${watched.displayName}`);
     const at = new Date().toISOString();
     const updated = { ...watched, lastVisitedAt: at };
     streamers = streamers.map((streamer, streamerIndex) => (streamerIndex === index ? updated : streamer));
     if (startsHangout) {
+      lurks = nextLurks;
       hangout = { login, startedAt: at };
       weeklyRecap = { ...weeklyRecap, hangouts: weeklyRecap.hangouts + 1 };
     }
@@ -211,10 +243,76 @@ globalThis.fetch = async (input, init = {}) => {
     return jsonResponse(200, {
       streamer: updated,
       hangout,
+      lurks,
       statement: `currently hanging out at https://twitch.tv/${login}`,
       undo,
       weeklyRecap,
     });
+  }
+  const lurkMatch = url.match(/^\/api\/watchlist\/([^/]+)\/lurk$/);
+  if (lurkMatch && method === 'POST') {
+    const login = decodeURIComponent(lurkMatch[1]);
+    const index = streamers.findIndex((streamer) => streamer.login === login);
+    if (index < 0) return jsonResponse(404, { error: 'Streamer not found.' });
+    const lurked = streamers[index];
+    const statement = `currently lurking at https://twitch.tv/${login}`;
+    if (hangout?.login === login) {
+      return jsonResponse(409, { error: 'You are already hanging out with this streamer. End the hangout before you lurk.' });
+    }
+    const existingSlot = lurks.findIndex((lurk) => lurk?.login === login);
+    if (existingSlot >= 0) {
+      return jsonResponse(200, {
+        streamer: lurked,
+        lurks,
+        lurkSlot: existingSlot + 1,
+        alreadyLurking: true,
+        statement,
+        undo,
+        weeklyRecap,
+      });
+    }
+    const activeCount = lurks.filter(Boolean).length;
+    if (hangout) {
+      if (activeCount >= 1) {
+        return jsonResponse(409, {
+          error: 'You can hang out and lurk on only one other stream. End your lurk first.',
+        });
+      }
+    } else if (activeCount >= 2) {
+      return jsonResponse(409, { error: 'Both lurk slots are full. End one lurk first.' });
+    }
+    const slot = lurks[0] === null ? 0 : lurks[1] === null ? 1 : -1;
+    if (slot < 0) return jsonResponse(409, { error: 'Both lurk slots are full. End one lurk first.' });
+    saveSnapshot(`Lurked on ${lurked.displayName}`);
+    const at = new Date().toISOString();
+    const updated = { ...lurked, lastLurkedAt: at };
+    streamers = streamers.map((streamer, streamerIndex) => (streamerIndex === index ? updated : streamer));
+    lurks = lurks.map((lurk) => (lurk ? { ...lurk } : null));
+    lurks[slot] = { login, startedAt: at };
+    weeklyRecap = { ...weeklyRecap, lurks: weeklyRecap.lurks + 1 };
+    undo = { label: `Lurked on ${lurked.displayName}` };
+    return jsonResponse(200, {
+      streamer: updated,
+      lurks,
+      lurkSlot: slot + 1,
+      alreadyLurking: false,
+      statement,
+      undo,
+      weeklyRecap,
+    });
+  }
+  const endLurkMatch = url.match(/^\/api\/lurk\/([12])\/end$/);
+  if (endLurkMatch && method === 'POST') {
+    const slotIndex = Number(endLurkMatch[1]) - 1;
+    const entry = lurks[slotIndex];
+    if (!entry) return jsonResponse(409, { error: `Lurk ${slotIndex + 1} is already empty.` });
+    const lurked = streamers.find((streamer) => streamer.login === entry.login);
+    const label = `Ended lurk on ${lurked?.displayName ?? entry.login}`;
+    saveSnapshot(label);
+    lurks = lurks.map((lurk) => (lurk ? { ...lurk } : null));
+    lurks[slotIndex] = null;
+    undo = { label };
+    return jsonResponse(200, { lurks, undo });
   }
   if (url === '/api/auth/password-reset/request' && method === 'POST') {
     const body = JSON.parse(init.body || '{}');
@@ -292,6 +390,14 @@ function normalizedText(node) {
   return (node?.textContent ?? '').replace(/\s+/g, ' ').trim();
 }
 
+function markupText(html) {
+  return html
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/\s+([,.])/g, '$1')
+    .trim();
+}
+
 try {
   const React = await import('react');
   const { createRoot } = await import('react-dom/client');
@@ -333,6 +439,89 @@ try {
       dots: previewMarkup.match(/class="preview-live-dot"/g)?.length ?? 0,
       hasLiveTag: /live-tag|>LIVE</.test(authMarkup),
     }),
+  );
+
+  const readyAuthMarkup = renderToStaticMarkup(
+    React.createElement(AuthScreen, {
+      meta: {
+        mode: 'twitch',
+        twitchConfigured: true,
+        twitchClientIdRead: true,
+        twitchClientSecretRead: true,
+        configFileFound: true,
+        configFile: 'C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env',
+        demoAvailable: true,
+        desktop: true,
+        callbackUrl: 'http://localhost/api/twitch/import/callback',
+      },
+      onAuthed: async () => {},
+      pushToast: () => {},
+    }),
+  );
+  const readyAuthText = markupText(readyAuthMarkup);
+  check(
+    'the sign-in screen shows a key check with config.env and both keys read',
+    readyAuthText.includes('Twitch key check') &&
+      readyAuthText.includes('config.env Found') &&
+      readyAuthText.includes('TWITCH_CLIENT_ID Read') &&
+      readyAuthText.includes('TWITCH_CLIENT_SECRET Read') &&
+      readyAuthText.includes('Ready'),
+    readyAuthText.slice(0, 500),
+  );
+
+  const partialAuthMarkup = renderToStaticMarkup(
+    React.createElement(AuthScreen, {
+      meta: {
+        mode: 'demo',
+        twitchConfigured: false,
+        twitchClientIdRead: true,
+        twitchClientSecretRead: false,
+        configFileFound: true,
+        configFile: 'C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env',
+        demoAvailable: true,
+        desktop: true,
+        callbackUrl: 'http://localhost/api/twitch/import/callback',
+      },
+      onAuthed: async () => {},
+      pushToast: () => {},
+    }),
+  );
+  const partialAuthText = markupText(partialAuthMarkup);
+  check(
+    'the key check names a missing Twitch key and tells the user to restart',
+    partialAuthText.includes('config.env Found') &&
+      partialAuthText.includes('TWITCH_CLIENT_ID Read') &&
+      partialAuthText.includes('TWITCH_CLIENT_SECRET Missing') &&
+      partialAuthText.includes('Check keys') &&
+      partialAuthText.includes('Check both key names in config.env, then restart Hanging Out.'),
+    partialAuthText.slice(0, 600),
+  );
+
+  const missingFileMarkup = renderToStaticMarkup(
+    React.createElement(AuthScreen, {
+      meta: {
+        mode: 'demo',
+        twitchConfigured: false,
+        twitchClientIdRead: false,
+        twitchClientSecretRead: false,
+        configFileFound: false,
+        configFile: 'C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env',
+        demoAvailable: true,
+        desktop: true,
+        callbackUrl: 'http://localhost/api/twitch/import/callback',
+      },
+      onAuthed: async () => {},
+      pushToast: () => {},
+    }),
+  );
+  const missingFileText = markupText(missingFileMarkup);
+  check(
+    'the key check shows when config.env was not found and where to put it',
+    missingFileText.includes('config.env Not found') &&
+      missingFileText.includes('TWITCH_CLIENT_ID Missing') &&
+      missingFileText.includes('TWITCH_CLIENT_SECRET Missing') &&
+      missingFileText.includes('Save both keys in C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env, then restart Hanging Out.'),
+    missingFileText.slice(0, 600),
   );
 
   // The signup form shares the avatar picker and sends the chosen seed when creating an account.
@@ -657,6 +846,18 @@ try {
     root.render(React.createElement(App));
   });
   await waitFor(() => container.querySelectorAll('.streamer-row').length === 12, 'the watchlist rows');
+
+  const sidebarKeyRows = [...container.querySelectorAll('.sidebar .key-check-row')].map((row) => ({
+    label: normalizedText(row.querySelector('.key-check-label')),
+    value: normalizedText(row.querySelector('.key-check-value')),
+  }));
+  check(
+    'the main sidebar shows the Twitch key check without opening Import',
+    normalizedText(container.querySelector('.sidebar .key-check')).includes('Twitch key check') &&
+      sidebarKeyRows.some((row) => row.label === 'TWITCH_CLIENT_ID' && row.value === 'Missing') &&
+      sidebarKeyRows.some((row) => row.label === 'TWITCH_CLIENT_SECRET' && row.value === 'Missing'),
+    JSON.stringify(sidebarKeyRows),
+  );
 
   // ---------- Stream streaks ----------
   check(
@@ -1167,10 +1368,12 @@ try {
   const targetCells = rowFor(targetLogin)?.querySelectorAll('[role="cell"]') ?? [];
   check(
     'Streamer and status use one combined watchlist column',
-    headerLabels.length === 5 &&
+    headerLabels.length === 6 &&
       headerLabels[0] === 'Streamer & status' &&
+      headerLabels[3] === 'Last hangout' &&
+      headerLabels[4] === 'Last lurk' &&
       !headerLabels.some((label) => /^status$/i.test(label)) &&
-      targetCells.length === 5 &&
+      targetCells.length === 6 &&
       Boolean(targetCells[0]?.querySelector('.status-live-dot')) &&
       Boolean(targetCells[0]?.querySelector('.status-detail')) &&
       !container.querySelector('.status-cell, .th-status'),
@@ -1902,6 +2105,331 @@ try {
     'unmounting the Electron app stops listening for system theme changes',
     systemThemeUnsubscribed === 1 && systemThemeSubscribed === 1 && systemThemeCallbacks.size === 0,
     JSON.stringify({ subscribed: systemThemeSubscribed, unsubscribed: systemThemeUnsubscribed, listeners: systemThemeCallbacks.size }),
+  );
+
+  // ---------- Lurk tab, lurk slots, separate tracking and separate recommendations ----------
+  container = document.createElement('div');
+  container.id = 'root';
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => {
+    root.render(React.createElement(App));
+  });
+  await waitFor(
+    () =>
+      container.querySelectorAll('.streamer-row').length === 12 &&
+      Boolean(container.querySelector('.hangout-card')) &&
+      Boolean(container.querySelector('.rail-recommend-card[data-kind="lurk"]')),
+    'the app with separate hangout and lurk recommendations',
+  );
+  const hangoutSection = container.querySelector('.hangout-section');
+  const panelTab = (name) =>
+    [...(hangoutSection?.querySelectorAll('[role="tab"]') ?? [])].find((button) =>
+      normalizedText(button).startsWith(name),
+    );
+  const hangoutCards = () => [...container.querySelectorAll('.rail-recommend-card')];
+  const cardFor = (kind) => container.querySelector(`.rail-recommend-card[data-kind="${kind}"]`);
+  const pickNamesIn = (kind) =>
+    [...(cardFor(kind)?.querySelectorAll('.rail-rec-row, .rail-lurk-row') ?? [])].map(
+      (row) => normalizedText(row.querySelector('.rail-row-text strong')),
+    );
+  check(
+    'the sidebar adds Hangout and Lurk tabs with two lurk boxes',
+    normalizedText(panelTab('Hangout')) === 'Hangout' &&
+      normalizedText(panelTab('Lurk')).startsWith('Lurk') &&
+      panelTab('Hangout')?.getAttribute('aria-selected') === 'true',
+    normalizedText(hangoutSection),
+  );
+  await act(async () => {
+    panelTab('Lurk')?.click();
+  });
+  await waitFor(() => container.querySelectorAll('.lurk-box').length === 2, 'two lurk boxes');
+  const lurkBoxes = () => [...container.querySelectorAll('.lurk-box')];
+  check(
+    'the Lurk tab shows Lurk 1 and Lurk 2 boxes that start empty',
+    panelTab('Lurk')?.getAttribute('aria-selected') === 'true' &&
+      lurkBoxes().length === 2 &&
+      lurkBoxes().map((box) => normalizedText(box.querySelector('.lurk-box-label'))).join('|') === 'Lurk 1|Lurk 2' &&
+      lurkBoxes().every((box) => box.classList.contains('is-empty')),
+    JSON.stringify(lurkBoxes().map((box) => normalizedText(box))),
+  );
+  check(
+    'recommendations split into separate hangout and lurk cards with their own history',
+    hangoutCards().length === 2 &&
+      normalizedText(cardFor('hangout')?.querySelector('.rail-title')) === 'Recommended hangouts' &&
+      normalizedText(cardFor('lurk')?.querySelector('.rail-title')) === 'Recommended lurks' &&
+      pickNamesIn('hangout').join(',') === 'Mossy Mic,Nova Craft' &&
+      pickNamesIn('lurk').join(',') === 'Nova Craft' &&
+      (cardFor('lurk')?.querySelector('.rail-lurk-main')?.getAttribute('aria-label') ?? '').startsWith(
+        'Lurk on Nova Craft:',
+      ) &&
+      normalizedText(cardFor('lurk')?.querySelector('.rail-footnote')).includes('Uses last lurk time.'),
+    JSON.stringify({ hangout: pickNamesIn('hangout'), lurk: pickNamesIn('lurk') }),
+  );
+  await act(async () => {
+    cardFor('lurk')?.querySelector('.rail-lurk-main')?.click();
+  });
+  await waitFor(
+    () =>
+      lurks[0]?.login === 'novacraft' &&
+      Boolean(container.querySelector('.lurk-box[data-slot="1"].is-active')) &&
+      panelTab('Lurk')?.getAttribute('aria-selected') === 'true',
+    'the first lurk from Recommended lurks',
+  );
+  const novaRowAfterLurk = container.querySelector('.streamer-row[data-login="novacraft"]');
+  check(
+    'starting a lurk from Recommended lurks fills Lurk 1, copies the statement, and tracks last lurk separately',
+    normalizedText(container.querySelector('.lurk-box[data-slot="1"] .lurk-person-text strong')) === 'Nova Craft' &&
+      clipboardWrites.includes('currently lurking at https://twitch.tv/novacraft') &&
+      normalizedText(novaRowAfterLurk?.querySelector('.lurked-cell')) === 'Just now' &&
+      normalizedText(novaRowAfterLurk?.querySelector('.visited-cell')) === '8 days ago' &&
+      novaRowAfterLurk?.querySelector('.lurk-action')?.getAttribute('aria-pressed') === 'true' &&
+      container.querySelector('.streamer-row[data-login="kettlenerd"]')?.classList.contains('is-hangout') &&
+      weeklyRecap.lurks === 4 &&
+      pickNamesIn('hangout').join(',') === 'Mossy Mic' &&
+      normalizedText(cardFor('lurk')?.querySelector('.rail-empty')).includes('only one other stream while you hang out') &&
+      normalizedText(container.querySelector('.lurk-rule-note')) === 'While you hang out, you can lurk on one other stream.',
+    JSON.stringify({
+      lurks,
+      ruleNote: normalizedText(container.querySelector('.lurk-rule-note')),
+      lurkCell: normalizedText(novaRowAfterLurk?.querySelector('.lurked-cell')),
+      hangoutCell: normalizedText(novaRowAfterLurk?.querySelector('.visited-cell')),
+      hangoutPicks: pickNamesIn('hangout'),
+      lurkText: normalizedText(cardFor('lurk')),
+    }),
+  );
+  await act(async () => {
+    container.querySelector('.streamer-row[data-login="mossy_mic"] .lurk-action')?.click();
+  });
+  await waitFor(
+    () => (container.querySelector('.toast-stack')?.textContent ?? '').includes('only one other stream'),
+    'the error when trying a second lurk while hanging out',
+  );
+  check(
+    'you cannot hang out and lurk on two streams',
+    lurks[0]?.login === 'novacraft' && lurks[1] === null && !lurkBoxes()[1]?.classList.contains('is-active'),
+    JSON.stringify({ lurks, toasts: container.querySelector('.toast-stack')?.textContent }),
+  );
+  await act(async () => {
+    panelTab('Hangout')?.click();
+  });
+  await waitFor(() => Boolean(container.querySelector('.hangout-card')), 'the hangout card after switching tabs');
+  await act(async () => {
+    [...(container.querySelectorAll('.hangout-card .hangout-actions button') ?? [])]
+      .find((button) => normalizedText(button).includes('End'))
+      ?.click();
+  });
+  await waitFor(() => hangout === null && lurks[0]?.login === 'novacraft', 'ending the hangout while a lurk runs');
+  await act(async () => {
+    panelTab('Lurk')?.click();
+  });
+  await waitFor(() => container.querySelectorAll('.lurk-box').length === 2, 'the lurk boxes after ending the hangout');
+  await act(async () => {
+    container.querySelector('.streamer-row[data-login="mossy_mic"] .lurk-action')?.click();
+  });
+  await waitFor(
+    () =>
+      lurks[1]?.login === 'mossy_mic' &&
+      Boolean(container.querySelector('.lurk-box[data-slot="2"].is-active')) &&
+      weeklyRecap.lurks === 5,
+    'the second lurk in Lurk 2',
+  );
+  check(
+    'without a hangout, two lurks run in Lurk 1 and Lurk 2 and the lurk card says both slots are full',
+    lurkBoxes().slice(0, 2).every((box) => box.classList.contains('is-active')) &&
+      normalizedText(container.querySelector('.lurk-box[data-slot="2"] .lurk-person-text strong')) === 'Mossy Mic' &&
+      clipboardWrites.includes('currently lurking at https://twitch.tv/mossy_mic') &&
+      normalizedText(cardFor('lurk')?.querySelector('.rail-empty')).includes('Both lurk slots are full') &&
+      normalizedText(container.querySelector('.lurk-rule-note')) ===
+        'Both lurk slots are busy. Watch a friend to choose which lurk to replace.' &&
+      !normalizedText(cardFor('hangout')).includes('End one lurk before you start a hangout.'),
+    JSON.stringify({
+      lurks,
+      ruleNote: normalizedText(container.querySelector('.lurk-rule-note')),
+      lurkCard: normalizedText(cardFor('lurk')),
+      hangoutCard: normalizedText(cardFor('hangout')),
+    }),
+  );
+  await act(async () => {
+    container.querySelector('.streamer-row[data-login="kettlenerd"] .btn-watch')?.click();
+  });
+  await waitFor(() => Boolean(container.querySelector('.modal .replace-lurk-option')), 'the replace lurk prompt');
+  const replaceOptions = () => [...container.querySelectorAll('.replace-lurk-option')];
+  check(
+    'Watch with two streams up asks which lurk to replace and leaves both lurks running until you pick',
+    hangout === null &&
+      lurks[0]?.login === 'novacraft' &&
+      lurks[1]?.login === 'mossy_mic' &&
+      normalizedText(container.querySelector('.modal-head h2')) === 'Replace a lurk?' &&
+      normalizedText(container.querySelector('.modal-head p')) === 'Start hanging out with Kettle Nerd and keep one lurk.' &&
+      normalizedText(container.querySelector('.replace-lurk-copy')) ===
+        'Both lurk slots are running. Pick the lurk to replace. The other lurk keeps its timer.' &&
+      replaceOptions().length === 2 &&
+      replaceOptions()
+        .map((option) => normalizedText(option.querySelector('.replace-lurk-slot')))
+        .join('|') === 'Replace Lurk 1|Replace Lurk 2' &&
+      normalizedText(replaceOptions()[0].querySelector('strong')) === 'Nova Craft' &&
+      normalizedText(replaceOptions()[1].querySelector('strong')) === 'Mossy Mic' &&
+      normalizedText(replaceOptions()[0].querySelector('.replace-lurk-note')) === 'Ends this lurk and keeps Lurk 2: Mossy Mic.' &&
+      normalizedText(replaceOptions()[1].querySelector('.replace-lurk-note')) === 'Ends this lurk and keeps Lurk 1: Nova Craft.',
+    JSON.stringify({ hangout, lurks, modal: normalizedText(container.querySelector('.modal')) }),
+  );
+  await act(async () => {
+    container.querySelector('.modal-foot .btn-quiet')?.click();
+  });
+  await waitFor(() => !container.querySelector('.modal'), 'closing the replace lurk prompt with Cancel');
+  check(
+    'Cancel keeps both lurks and does not start a hangout',
+    hangout === null && lurks[0]?.login === 'novacraft' && lurks[1]?.login === 'mossy_mic',
+    JSON.stringify({ hangout, lurks }),
+  );
+  await act(async () => {
+    container.querySelector('.streamer-row[data-login="kettlenerd"] .btn-watch')?.click();
+  });
+  await waitFor(() => Boolean(container.querySelector('.replace-lurk-option[data-slot="1"]')), 'the replace lurk prompt again');
+  const clipboardBeforeReplace = clipboardWrites.length;
+  await act(async () => {
+    container.querySelector('.replace-lurk-option[data-slot="1"]')?.click();
+  });
+  await waitFor(
+    () => hangout?.login === 'kettlenerd' && lurks[0] === null && lurks[1]?.login === 'mossy_mic' && !container.querySelector('.modal'),
+    'replacing Lurk 1 with a hangout on Kettle Nerd',
+  );
+  check(
+    'picking Lurk 1 ends that lurk, keeps Lurk 2, and starts the hangout with Undo',
+    normalizedText(container.querySelector('.hangout-card')).includes('Kettle Nerd') &&
+      container.querySelector('.streamer-row[data-login="kettlenerd"]')?.classList.contains('is-hangout') &&
+      container.querySelector('.streamer-row[data-login="novacraft"] .lurk-action')?.getAttribute('aria-pressed') === 'false' &&
+      container.querySelector('.streamer-row[data-login="mossy_mic"] .lurk-action')?.getAttribute('aria-pressed') === 'true' &&
+      clipboardWrites.length === clipboardBeforeReplace + 1 &&
+      clipboardWrites.at(-1) === 'currently hanging out at https://twitch.tv/kettlenerd' &&
+      (container.querySelector('.toast-stack')?.textContent ?? '').includes('Hanging out with Kettle Nerd in place of Lurk 1.') &&
+      normalizedText(container.querySelector('.side-undo-btn')).includes('Watched Kettle Nerd') &&
+      panelTab('Hangout')?.getAttribute('aria-selected') === 'true' &&
+      normalizedText(cardFor('lurk')?.querySelector('.rail-empty')).includes('only one other stream while you hang out'),
+    JSON.stringify({
+      hangout,
+      lurks,
+      toast: container.querySelector('.toast-stack')?.textContent,
+      undo: normalizedText(container.querySelector('.side-undo-btn')),
+    }),
+  );
+  await act(async () => {
+    container.querySelector('.side-undo-btn')?.click();
+  });
+  await waitFor(
+    () => hangout === null && lurks[0]?.login === 'novacraft' && lurks[1]?.login === 'mossy_mic',
+    'Undo to bring back both lurks',
+  );
+  check(
+    'Undo after a replacement brings back both lurks and clears the hangout',
+    hangout === null && lurks[0]?.login === 'novacraft' && lurks[1]?.login === 'mossy_mic',
+    JSON.stringify({ hangout, lurks }),
+  );
+  await act(async () => {
+    container.querySelector('.streamer-row[data-login="kettlenerd"] .btn-watch')?.click();
+  });
+  await waitFor(() => Boolean(container.querySelector('.replace-lurk-option[data-slot="2"]')), 'the replace lurk prompt for Lurk 2');
+  await act(async () => {
+    container.querySelector('.replace-lurk-option[data-slot="2"]')?.click();
+  });
+  await waitFor(
+    () => hangout?.login === 'kettlenerd' && lurks[0]?.login === 'novacraft' && lurks[1] === null && !container.querySelector('.modal'),
+    'replacing Lurk 2 with a hangout on Kettle Nerd',
+  );
+  await act(async () => {
+    panelTab('Lurk')?.click();
+  });
+  await waitFor(() => container.querySelectorAll('.lurk-box').length === 2, 'the lurk boxes after replacing Lurk 2');
+  check(
+    'picking Lurk 2 keeps Lurk 1 and starts the hangout',
+    normalizedText(container.querySelector('.lurk-box[data-slot="1"] .lurk-person-text strong')) === 'Nova Craft' &&
+      container.querySelector('.lurk-box[data-slot="2"]')?.classList.contains('is-empty') &&
+      (container.querySelector('.toast-stack')?.textContent ?? '').includes('Hanging out with Kettle Nerd in place of Lurk 2.') &&
+      streamers.find((streamer) => streamer.login === 'mossy_mic')?.lastLurkedAt !== null,
+    JSON.stringify({ hangout, lurks, toast: container.querySelector('.toast-stack')?.textContent }),
+  );
+  await act(async () => {
+    container.querySelector('.side-undo-btn')?.click();
+  });
+  await waitFor(
+    () => hangout === null && lurks[0]?.login === 'novacraft' && lurks[1]?.login === 'mossy_mic',
+    'Undo to return to both lurks for the End checks',
+  );
+  await act(async () => {
+    panelTab('Lurk')?.click();
+  });
+  await waitFor(() => container.querySelectorAll('.lurk-box').length === 2, 'the lurk boxes after the second Undo');
+  await act(async () => {
+    container.querySelector('.streamer-row[data-login="novacraft"] .btn-watch')?.click();
+  });
+  await waitFor(
+    () =>
+      hangout?.login === 'novacraft' &&
+      lurks[0] === null &&
+      lurks[1]?.login === 'mossy_mic' &&
+      !container.querySelector('.modal'),
+    'watching Nova Craft while both lurks run',
+  );
+  check(
+    'Watch on a streamer in a lurk slot with two active lurks starts the hangout without a prompt and keeps the other lurk',
+    hangout?.login === 'novacraft' &&
+      lurks[0] === null &&
+      lurks[1]?.login === 'mossy_mic' &&
+      !container.querySelector('.modal') &&
+      container.querySelector('.streamer-row[data-login="novacraft"]')?.classList.contains('is-hangout') &&
+      container.querySelector('.streamer-row[data-login="mossy_mic"] .lurk-action')?.getAttribute('aria-pressed') === 'true' &&
+      (container.querySelector('.toast-stack')?.textContent ?? '').includes('Hanging out with Nova Craft.'),
+    JSON.stringify({ hangout, lurks, modal: Boolean(container.querySelector('.modal')) }),
+  );
+  await act(async () => {
+    container.querySelector('.side-undo-btn')?.click();
+  });
+  await waitFor(
+    () => hangout === null && lurks[0]?.login === 'novacraft' && lurks[1]?.login === 'mossy_mic',
+    'Undo to keep both lurks for the End checks',
+  );
+  await act(async () => {
+    panelTab('Lurk')?.click();
+  });
+  await waitFor(() => container.querySelectorAll('.lurk-box').length === 2, 'the lurk boxes after watching Nova Craft');
+  await act(async () => {
+    container.querySelector('.lurk-box[data-slot="1"] .lurk-end-btn')?.click();
+  });
+  await waitFor(
+    () => lurks[0] === null && lurks[1]?.login === 'mossy_mic' && Boolean(container.querySelector('.lurk-box[data-slot="1"].is-empty')),
+    'ending Lurk 1 while Lurk 2 keeps running',
+  );
+  check(
+    'End stops only that lurk, keeps last lurk tracked, and offers Undo',
+    normalizedText(container.querySelector('.side-undo-btn')).includes('Ended lurk on Nova Craft') &&
+      normalizedText(container.querySelector('.lurk-box[data-slot="2"] .lurk-person-text strong')) === 'Mossy Mic' &&
+      (container.querySelector('.toast-stack')?.textContent ?? '').includes('Lurk 1 ended. The timer stopped.') &&
+      streamers.find((streamer) => streamer.login === 'novacraft')?.lastLurkedAt !== null,
+    JSON.stringify({ undo: normalizedText(container.querySelector('.side-undo-btn')), lurks }),
+  );
+  await act(async () => {
+    container.querySelector('.side-undo-btn')?.click();
+  });
+  await waitFor(
+    () => lurks[0]?.login === 'novacraft' && Boolean(container.querySelector('.lurk-box[data-slot="1"].is-active')),
+    'Undo to restore Lurk 1',
+  );
+  const writesBeforeLurkCopy = clipboardWrites.length;
+  await act(async () => {
+    container.querySelector('.lurk-box[data-slot="1"] .lurk-copy-btn')?.click();
+  });
+  await waitFor(
+    () => normalizedText(container.querySelector('.lurk-box[data-slot="1"] .lurk-copy-btn')) === 'Copied!',
+    'the lurk copy confirmation',
+  );
+  check(
+    'Undo restores the ended lurk and each lurk box has its own Copy button',
+    clipboardWrites.length === writesBeforeLurkCopy + 1 &&
+      clipboardWrites.at(-1) === 'currently lurking at https://twitch.tv/novacraft' &&
+      normalizedText(container.querySelector('.lurk-box[data-slot="1"] .lurk-timer-label')) === '' &&
+      Boolean(container.querySelector('.lurk-box[data-slot="1"] .lurk-timer')),
+    JSON.stringify({ copies: clipboardWrites.slice(writesBeforeLurkCopy), lurks }),
   );
 
   check('no page errors occurred', pageError === '', pageError);

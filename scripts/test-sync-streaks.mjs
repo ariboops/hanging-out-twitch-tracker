@@ -33,6 +33,7 @@ const twitchAccount = { id: 'tw-100', login: 'sync_tester', display_name: 'Sync 
 const profiles = [
   { id: 'tw-1', login: 'cozy_one', display_name: 'Cozy One', profile_image_url: 'https://static.example.test/cozy.png' },
   { id: 'tw-2', login: 'luna_fan', display_name: 'Luna Fan', profile_image_url: 'https://static.example.test/luna.png' },
+  { id: 'tw-3', login: 'game_guru', display_name: 'Game Guru', profile_image_url: 'https://static.example.test/guru.png' },
   twitchAccount,
 ];
 const followCozy = { broadcaster_id: 'tw-1', broadcaster_login: 'cozy_one', broadcaster_name: 'Cozy One' };
@@ -146,7 +147,12 @@ try {
   let res = await appRequest(base, '/api/meta');
   check(
     'the server runs in Twitch mode with the fake Twitch API',
-    res.status === 200 && res.data.mode === 'twitch' && res.data.twitchConfigured === true,
+    res.status === 200 &&
+      res.data.mode === 'twitch' &&
+      res.data.twitchConfigured === true &&
+      res.data.twitchClientIdRead === true &&
+      res.data.twitchClientSecretRead === true &&
+      res.data.configFileFound === false,
     JSON.stringify(res.data),
   );
 
@@ -453,6 +459,151 @@ try {
   res = await appRequest(base, '/api/undo', { method: 'POST' });
   check('an 11th undo is rejected after the 10-step limit', res.status === 410, `status ${res.status}`);
 
+  // ---------- Lurks: two slots, last lurk, and the hangout limit ----------
+  cookie = cookieA;
+  res = await appRequest(base, '/api/watchlist', { method: 'POST', body: { channel: 'game_guru' } });
+  check(
+    'a third friend is added for the lurk limit checks',
+    res.status === 201 && res.data.streamer.login === 'game_guru' && Array.isArray(res.data.lurks) && res.data.lurks.length === 2,
+    JSON.stringify({ status: res.status, lurks: res.data.lurks }),
+  );
+  res = await appRequest(base, '/api/watchlist');
+  const beforeLurks = res.data;
+  const lunaBeforeLurk = beforeLurks.streamers.find((streamer) => streamer.login === 'luna_fan');
+  const lurkRecapBefore = beforeLurks.weeklyRecap.lurks;
+  res = await appRequest(base, '/api/watchlist/luna_fan/lurk', { method: 'POST' });
+  const lunaAfterLurk = res.data.streamer;
+  check(
+    'starting a lurk fills Lurk 1, copies the lurk statement, and tracks last lurk separately',
+    res.status === 200 &&
+      res.data.lurkSlot === 1 &&
+      res.data.lurks[0]?.login === 'luna_fan' &&
+      res.data.lurks[1] === null &&
+      res.data.statement === 'currently lurking at https://twitch.tv/luna_fan' &&
+      Boolean(lunaAfterLurk.lastLurkedAt) &&
+      lunaAfterLurk.lastLurkedAt !== lunaAfterLurk.lastVisitedAt &&
+      lunaAfterLurk.lastVisitedAt === lunaBeforeLurk.lastVisitedAt &&
+      lunaAfterLurk.streamStreak === lunaBeforeLurk.streamStreak &&
+      res.data.weeklyRecap.lurks === lurkRecapBefore + 1,
+    JSON.stringify({ lurks: res.data.lurks, streamer: lunaAfterLurk, recap: res.data.weeklyRecap }),
+  );
+  res = await appRequest(base, '/api/watchlist/cozy_one/lurk', { method: 'POST' });
+  check('you cannot lurk on the streamer you are hanging out with', res.status === 409, `status ${res.status}`);
+  res = await appRequest(base, '/api/watchlist/game_guru/lurk', { method: 'POST' });
+  check(
+    'you cannot start a second lurk while hanging out',
+    res.status === 409 && /one other stream/i.test(res.data.error),
+    JSON.stringify({ status: res.status, error: res.data.error }),
+  );
+  res = await appRequest(base, '/api/watchlist/luna_fan/lurk', { method: 'POST' });
+  check(
+    'pressing Lurk on the active lurk keeps its timer and slot',
+    res.status === 200 &&
+      res.data.alreadyLurking === true &&
+      res.data.lurkSlot === 1 &&
+      res.data.lurks[0].startedAt === (
+        await appRequest(base, '/api/watchlist')
+      ).data.lurks[0].startedAt,
+    JSON.stringify({ status: res.status, lurk: res.data.lurks?.[0], already: res.data.alreadyLurking }),
+  );
+  res = await appRequest(base, '/api/hangout/end', { method: 'POST' });
+  check('ending the hangout keeps active lurks running', res.status === 200 && res.data.hangout === null);
+  res = await appRequest(base, '/api/watchlist/cozy_one/lurk', { method: 'POST' });
+  check(
+    'without a hangout, a second lurk fills Lurk 2',
+    res.status === 200 && res.data.lurkSlot === 2 && res.data.lurks[0]?.login === 'luna_fan' && res.data.lurks[1]?.login === 'cozy_one',
+    JSON.stringify({ status: res.status, lurks: res.data.lurks }),
+  );
+  res = await appRequest(base, '/api/watchlist/game_guru/lurk', { method: 'POST' });
+  check('both full lurk slots reject another lurk', res.status === 409 && /slots are full/i.test(res.data.error), JSON.stringify(res.data));
+  res = await appRequest(base, '/api/watchlist/game_guru/watch', { method: 'POST' });
+  check(
+    'starting a hangout with two active lurks asks which lurk to replace',
+    res.status === 409 && /choose which lurk to replace/i.test(res.data.error),
+    JSON.stringify({ status: res.status, error: res.data.error }),
+  );
+  res = await appRequest(base, '/api/watchlist/game_guru/watch', { method: 'POST', body: { replaceSlot: 3 } });
+  check('an invalid lurk replace slot is rejected', res.status === 400, JSON.stringify({ status: res.status, error: res.data.error }));
+  res = await appRequest(base, '/api/watchlist/game_guru/watch', { method: 'POST', body: { replaceSlot: 2 } });
+  check(
+    'replaceSlot 2 ends Lurk 2, keeps Lurk 1, and starts the hangout',
+    res.status === 200 &&
+      res.data.hangout?.login === 'game_guru' &&
+      res.data.lurks[0]?.login === 'luna_fan' &&
+      res.data.lurks[1] === null &&
+      res.data.statement === 'currently hanging out at https://twitch.tv/game_guru',
+    JSON.stringify({ status: res.status, hangout: res.data.hangout, lurks: res.data.lurks }),
+  );
+  res = await appRequest(base, '/api/undo', { method: 'POST' });
+  check(
+    'Undo restores both lurks after a hangout replaces one',
+    res.status === 200 &&
+      res.data.undoneLabel === 'Watched Game Guru' &&
+      res.data.hangout === null &&
+      res.data.lurks[0]?.login === 'luna_fan' &&
+      res.data.lurks[1]?.login === 'cozy_one',
+    JSON.stringify({ label: res.data.undoneLabel, hangout: res.data.hangout, lurks: res.data.lurks }),
+  );
+  res = await appRequest(base, '/api/watchlist/luna_fan/watch', { method: 'POST' });
+  check(
+    'Watch on a streamer in a lurk slot with two active lurks frees that slot and keeps the other lurk',
+    res.status === 200 &&
+      res.data.hangout?.login === 'luna_fan' &&
+      res.data.lurks[0] === null &&
+      res.data.lurks[1]?.login === 'cozy_one',
+    JSON.stringify({ status: res.status, hangout: res.data.hangout, lurks: res.data.lurks }),
+  );
+  res = await appRequest(base, '/api/undo', { method: 'POST' });
+  check(
+    'Undo restores both lurks after watching a streamer in a lurk slot',
+    res.status === 200 && res.data.hangout === null && res.data.lurks[0]?.login === 'luna_fan' && res.data.lurks[1]?.login === 'cozy_one',
+    JSON.stringify({ status: res.status, hangout: res.data.hangout, lurks: res.data.lurks }),
+  );
+  res = await appRequest(base, '/api/watchlist/game_guru/watch', { method: 'POST', body: { replaceSlot: 2 } });
+  check(
+    'you can hang out and lurk on one other stream at the same time',
+    res.status === 200 &&
+      res.data.hangout.login === 'game_guru' &&
+      res.data.lurks[0]?.login === 'luna_fan' &&
+      res.data.lurks[1] === null,
+    JSON.stringify({ hangout: res.data.hangout, lurks: res.data.lurks }),
+  );
+  res = await appRequest(base, '/api/watchlist/luna_fan/watch', { method: 'POST' });
+  check(
+    'hanging out with a streamer in a lurk slot frees that lurk slot',
+    res.status === 200 && res.data.hangout.login === 'luna_fan' && res.data.lurks[0] === null && res.data.lurks[1] === null,
+    JSON.stringify({ hangout: res.data.hangout, lurks: res.data.lurks }),
+  );
+  res = await appRequest(base, '/api/watchlist/cozy_one/lurk', { method: 'POST' });
+  check('a free slot can start a new lurk', res.status === 200 && res.data.lurkSlot === 1 && res.data.lurks[0]?.login === 'cozy_one', JSON.stringify(res.data.lurks));
+  res = await appRequest(base, '/api/lurk/1/end', { method: 'POST' });
+  check('ending Lurk 1 reports its undo label', res.status === 200 && res.data.undo?.label === 'Ended lurk on Cozy One', JSON.stringify(res.data.undo));
+  res = await appRequest(base, '/api/undo', { method: 'POST' });
+  check(
+    'Undo restores an ended lurk with its timer',
+    res.status === 200 && res.data.undoneLabel === 'Ended lurk on Cozy One' && res.data.lurks[0]?.login === 'cozy_one',
+    JSON.stringify({ label: res.data.undoneLabel, lurks: res.data.lurks }),
+  );
+  res = await appRequest(base, '/api/history');
+  check(
+    'the history log records lurks as their own event type',
+    res.status === 200 && res.data.events.some((event) => event.type === 'lurk' && event.login === 'cozy_one'),
+    JSON.stringify(res.data.events?.slice(0, 5)),
+  );
+  res = await appRequest(base, '/api/lurk/1/end', { method: 'POST' });
+  res = await appRequest(base, '/api/watchlist/game_guru', { method: 'DELETE' });
+  check(
+    'removing a friend leaves the remaining watchlist and empty lurk slots clean',
+    res.status === 200 && res.data.streamers.length === 2 && res.data.lurks.every((lurk) => lurk === null),
+    JSON.stringify({ count: res.data.streamers?.length, lurks: res.data.lurks }),
+  );
+  const storedLurkAccount = handle.store.data.users.find((user) => user.username === 'sync_tester');
+  check(
+    'tracked last lurk time stays saved after the lurk ends',
+    typeof storedLurkAccount?.watchlist.find((item) => item.login === 'cozy_one')?.lastLurkedAt === 'string',
+    JSON.stringify(storedLurkAccount?.watchlist.map((item) => [item.login, item.lastLurkedAt])),
+  );
+
   // ---------- Channels added before Twitch keys switch to real live data ----------
   await handle.close();
   handle = null;
@@ -467,7 +618,12 @@ try {
     res = await appRequest(demoBase, '/api/meta');
     check(
       'a server without Twitch keys starts in demo mode',
-      res.status === 200 && res.data.mode === 'demo',
+      res.status === 200 &&
+        res.data.mode === 'demo' &&
+        res.data.twitchConfigured === false &&
+        res.data.twitchClientIdRead === false &&
+        res.data.twitchClientSecretRead === false &&
+        res.data.configFileFound === false,
       JSON.stringify(res.data),
     );
     res = await appRequest(demoBase, '/api/auth/register', {
@@ -495,7 +651,11 @@ try {
     res = await appRequest(realBase, '/api/meta');
     check(
       'the same data folder starts in Twitch mode after keys are added',
-      res.status === 200 && res.data.mode === 'twitch' && res.data.twitchConfigured === true,
+      res.status === 200 &&
+        res.data.mode === 'twitch' &&
+        res.data.twitchConfigured === true &&
+        res.data.twitchClientIdRead === true &&
+        res.data.twitchClientSecretRead === true,
       JSON.stringify(res.data),
     );
     cookie = demoCookie;

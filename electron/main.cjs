@@ -138,7 +138,7 @@ async function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1440,
     height: 920,
-    minWidth: 1000,
+    minWidth: 960,
     minHeight: 680,
     show: false,
     title: 'Hanging Out · Twitch watchlist',

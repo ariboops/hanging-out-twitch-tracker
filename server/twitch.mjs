@@ -4,8 +4,16 @@ const HELIX_BASE = 'https://api.twitch.tv/helix';
 const TOKEN_URL = 'https://id.twitch.tv/oauth2/token';
 const AUTHORIZE_URL = 'https://id.twitch.tv/oauth2/authorize';
 
+export function twitchKeyState() {
+  return {
+    clientId: Boolean(String(process.env.TWITCH_CLIENT_ID || '').trim()),
+    clientSecret: Boolean(String(process.env.TWITCH_CLIENT_SECRET || '').trim()),
+  };
+}
+
 export function twitchConfigured() {
-  return Boolean(process.env.TWITCH_CLIENT_ID && process.env.TWITCH_CLIENT_SECRET);
+  const keys = twitchKeyState();
+  return keys.clientId && keys.clientSecret;
 }
 
 let cachedAppToken = null;

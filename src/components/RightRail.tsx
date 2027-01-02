@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Clock3, Flame, Heart, History, ListVideo, Sparkles, Star, Tv } from 'lucide-react';
+import { Clock3, Flame, Moon, Heart, History, ListVideo, Sparkles, Star, Tv } from 'lucide-react';
 import { api, errorMessage } from '../api';
 import { applyAvatarFallback } from '../lib/avatars';
 import {
@@ -12,29 +12,41 @@ import {
   streamerName,
 } from '../lib/format';
 import { normalizeRecommendationSettings } from '../../shared/recommend-settings.mjs';
+import { lurkCapacity as getLurkCapacity } from '../../shared/lurks.mjs';
 import { HISTORY_RETENTION_DAYS } from '../../shared/recap.mjs';
 import { recommendStreamers } from '../lib/recommend';
-import type { Hangout, HistoryPayload, RecommendationSettings, Streamer, WeeklyRecap } from '../types';
+import type {
+  Hangout,
+  HistoryPayload,
+  LurkSlots,
+  RecommendationSettings,
+  Streamer,
+  WeeklyRecap,
+} from '../types';
 import { Modal } from './Modal';
 import { StreakManagerModal, rankedStreaks } from './StreakManagerModal';
 
 interface RecommendCardProps {
   streamers: Streamer[];
   hangout: Hangout | null;
+  lurks: LurkSlots;
   now: number;
   recommendations: RecommendationSettings;
   onWatch: (login: string) => Promise<void>;
+  onLurk: (login: string) => Promise<void>;
   onJump: (login: string) => void;
 }
 
 interface RightRailProps {
   streamers: Streamer[];
   hangout: Hangout | null;
+  lurks: LurkSlots;
   now: number;
   recommendations: RecommendationSettings;
   showRecommendations: boolean;
   weeklyRecap: WeeklyRecap;
   onWatch: (login: string) => Promise<void>;
+  onLurk: (login: string) => Promise<void>;
   onJump: (login: string) => void;
   onResetStreak: (login: string) => Promise<void>;
   onEditStreak: (login: string, current: number, best: number) => Promise<boolean>;
@@ -54,106 +66,214 @@ function RailAvatar({ streamer }: { streamer: Streamer }) {
   );
 }
 
-export function RecommendCard({ streamers, hangout, now, recommendations, onWatch, onJump }: RecommendCardProps) {
+function RecommendRow({
+  streamer,
+  liveMs,
+  now,
+  kind,
+  onAction,
+  onJump,
+}: {
+  streamer: Streamer;
+  liveMs: number;
+  now: number;
+  kind: 'hangout' | 'lurk';
+  onAction: (login: string) => Promise<void>;
+  onJump: (login: string) => void;
+}) {
+  const isLurk = kind === 'lurk';
+  const name = streamerName(streamer);
+  const average = formatAverageStream(streamer.avgSeconds, streamer.avgSamples);
+  const liveLabel = formatDuration(liveMs);
+  const averageLabel = average.label ?? '—';
+  const endPrediction = predictStreamEnd(streamer, now);
+  const lastTime = isLurk ? streamer.lastLurkedAt : streamer.lastVisitedAt;
+  const seenVerb = isLurk ? 'Last lurked' : 'Last visited';
+  const notSeen = isLurk ? 'Not lurked yet' : 'Not visited yet';
+  const seenLabel = lastTime ? `${seenVerb} ${formatRelative(lastTime, now).toLowerCase()}` : notSeen;
+  return (
+    <li className={`rail-row ${isLurk ? 'rail-lurk-row' : 'rail-rec-row'}`}>
+      <button
+        type="button"
+        className={`rail-rec-main${isLurk ? ' rail-lurk-main' : ''}`}
+        onClick={() => void onAction(streamer.login)}
+        aria-label={`${isLurk ? 'Lurk on' : 'Watch'} ${name}: live ${liveLabel}, avg ${averageLabel}, ${
+          endPrediction ? `${endPrediction.label.toLowerCase()}, ` : ''
+        }${seenLabel.toLowerCase()}`}
+        title={
+          isLurk
+            ? 'Start a lurk and copy your lurk statement'
+            : 'Watch, mark visited, and copy your hangout statement'
+        }
+      >
+        <RailAvatar streamer={streamer} />
+        <span className="rail-row-text">
+          <strong>{name}</strong>
+          <small
+            className="rail-rec-stat"
+            title={`Live for ${liveLabel}. ${average.title} (${averageLabel}).`}
+          >
+            Live {liveLabel} · avg {averageLabel}
+          </small>
+          {endPrediction && (
+            <small className="rail-end-soon" title={endPrediction.title}>
+              <Clock3 size={11} aria-hidden="true" /> {endPrediction.label}
+            </small>
+          )}
+          <small title={lastTime ? `${seenVerb} ${formatExact(lastTime)}` : notSeen}>{seenLabel}</small>
+        </span>
+      </button>
+      <button
+        type="button"
+        className="rail-rec-jump"
+        onClick={() => onJump(streamer.login)}
+        aria-label={`Show ${name} in the watchlist`}
+        title="Show in watchlist"
+      >
+        <ListVideo size={15} aria-hidden="true" />
+        <span className="rail-rec-jump-label">Show in list</span>
+      </button>
+    </li>
+  );
+}
+
+export function RecommendCard({
+  streamers,
+  hangout,
+  lurks,
+  now,
+  recommendations,
+  onWatch,
+  onLurk,
+  onJump,
+}: RecommendCardProps) {
   const total = streamers.length;
   const recommendationSettings = normalizeRecommendationSettings(recommendations);
-  const picks = recommendationSettings.enabled
-    ? recommendStreamers(streamers, now, hangout?.login ?? null, recommendationSettings)
-    : [];
-  const recommendationEmpty =
+  const activeLurkLogins = lurks
+    .map((lurk) => lurk?.login)
+    .filter((login): login is string => Boolean(login));
+  const lurkCapacity = getLurkCapacity(Boolean(hangout), activeLurkLogins.length);
+  // Two active lurks still allow a hangout: Watch asks which lurk to replace first.
+  const hangoutPicks = recommendStreamers(streamers, now, hangout?.login ?? null, recommendationSettings, {
+    excludedLogins: activeLurkLogins,
+  });
+  const lurkPicks =
+    lurkCapacity > 0
+      ? recommendStreamers(streamers, now, hangout?.login ?? null, recommendationSettings, {
+          kind: 'lurk',
+          excludedLogins: activeLurkLogins,
+        })
+      : [];
+  const emptyBase =
     total === 0
       ? 'Add streamers to get recommendations here.'
       : 'No good picks right now. Check back as streams go on.';
+  const hangoutEmpty = emptyBase;
+  const lurkEmpty =
+    lurkCapacity === 0
+      ? hangout
+        ? 'You can lurk on only one other stream while you hang out. End your lurk to pick another.'
+        : 'Both lurk slots are full. End one lurk to pick another.'
+      : emptyBase.replace('recommendations', 'lurk recommendations');
   const visitRule = recommendationSettings.includeNeverVisited
     ? `not visited in ${recommendationSettings.minDays}+ days`
     : `last visited ${recommendationSettings.minDays}+ days ago`;
-  const recommendationRule = `Live for ${recommendationSettings.minPercent}%–${recommendationSettings.maxPercent}% of their average stream length, and ${visitRule}.`;
+  const lurkRule = recommendationSettings.includeNeverVisited
+    ? `not lurked on in ${recommendationSettings.minDays}+ days`
+    : `last lurked on ${recommendationSettings.minDays}+ days ago`;
 
   if (!recommendationSettings.enabled) return null;
 
   return (
-    <section className="rail-card rail-recommend-card" aria-label="Recommended streamers">
-      <header className="rail-card-head">
-        <h2 className="rail-title">
-          <Sparkles size={14} aria-hidden="true" /> Recommended
-        </h2>
-        {picks.length > 0 && <span className="rail-head-hint">Click to watch</span>}
-      </header>
+    <>
+      <section
+        className="rail-card rail-recommend-card"
+        data-kind="hangout"
+        aria-label="Recommended hangouts"
+      >
+        <header className="rail-card-head">
+          <h2 className="rail-title">
+            <Sparkles size={14} aria-hidden="true" /> Recommended hangouts
+          </h2>
+          {hangoutPicks.length > 0 && <span className="rail-head-hint">Click to watch</span>}
+        </header>
 
-      {picks.length > 0 ? (
-        <ul className="rail-list">
-          {picks.map(({ streamer, liveMs }) => {
-            const name = streamerName(streamer);
-            const average = formatAverageStream(streamer.avgSeconds, streamer.avgSamples);
-            const liveLabel = formatDuration(liveMs);
-            const averageLabel = average.label ?? '—';
-            const endPrediction = predictStreamEnd(streamer, now);
-            const visitLabel = streamer.lastVisitedAt
-              ? `Last visited ${formatRelative(streamer.lastVisitedAt, now).toLowerCase()}`
-              : 'Not visited yet';
-            return (
-              <li key={streamer.login} className="rail-row rail-rec-row">
-                <button
-                  type="button"
-                  className="rail-rec-main"
-                  onClick={() => void onWatch(streamer.login)}
-                  aria-label={`Watch ${name}: live ${liveLabel}, avg ${averageLabel}, ${
-                    endPrediction ? `${endPrediction.label.toLowerCase()}, ` : ''
-                  }${visitLabel.toLowerCase()}`}
-                  title="Watch, mark visited, and copy your hangout statement"
-                >
-                  <RailAvatar streamer={streamer} />
-                  <span className="rail-row-text">
-                    <strong>{name}</strong>
-                    <small
-                      className="rail-rec-stat"
-                      title={`Live for ${liveLabel}. ${average.title} (${averageLabel}).`}
-                    >
-                      Live {liveLabel} · avg {averageLabel}
-                    </small>
-                    {endPrediction && (
-                      <small className="rail-end-soon" title={endPrediction.title}>
-                        <Clock3 size={11} aria-hidden="true" /> {endPrediction.label}
-                      </small>
-                    )}
-                    <small
-                      title={
-                        streamer.lastVisitedAt
-                          ? `Last visited ${formatExact(streamer.lastVisitedAt)}`
-                          : 'Not visited yet'
-                      }
-                    >
-                      {visitLabel}
-                    </small>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="rail-rec-jump"
-                  onClick={() => onJump(streamer.login)}
-                  aria-label={`Show ${name} in the watchlist`}
-                  title="Show in watchlist"
-                >
-                  <ListVideo size={15} aria-hidden="true" />
-                  <span className="rail-rec-jump-label">Show in list</span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <p className="rail-empty">{recommendationEmpty}</p>
-      )}
+        {hangoutPicks.length > 0 ? (
+          <ul className="rail-list">
+            {hangoutPicks.map(({ streamer, liveMs }) => (
+              <RecommendRow
+                key={streamer.login}
+                streamer={streamer}
+                liveMs={liveMs}
+                now={now}
+                kind="hangout"
+                onAction={onWatch}
+                onJump={onJump}
+              />
+            ))}
+          </ul>
+        ) : (
+          <p className="rail-empty">{hangoutEmpty}</p>
+        )}
 
-      <p className="rail-footnote" title={recommendationRule}>
-        <Sparkles size={12} aria-hidden="true" /> {recommendationSettings.minPercent}–
-        {recommendationSettings.maxPercent}% of their usual stream length and{' '}
-        {recommendationSettings.includeNeverVisited
-          ? `not visited in ${recommendationSettings.minDays}+ days.`
-          : `last visited ${recommendationSettings.minDays}+ days ago.`}
-      </p>
-    </section>
+        <p className="rail-footnote" title={recommendationRule(recommendationSettings, visitRule, 'hangout')}>
+          <Sparkles size={12} aria-hidden="true" /> {recommendationSettings.minPercent}–
+          {recommendationSettings.maxPercent}% of their usual stream length and{' '}
+          {recommendationSettings.includeNeverVisited
+            ? `not visited in ${recommendationSettings.minDays}+ days.`
+            : `last visited ${recommendationSettings.minDays}+ days ago.`}
+        </p>
+      </section>
+
+      <section
+        className="rail-card rail-recommend-card rail-lurk-recommend-card"
+        data-kind="lurk"
+        aria-label="Recommended lurks"
+      >
+        <header className="rail-card-head">
+          <h2 className="rail-title">
+            <Moon size={14} aria-hidden="true" /> Recommended lurks
+          </h2>
+          {lurkPicks.length > 0 && <span className="rail-head-hint">Click to lurk</span>}
+        </header>
+
+        {lurkPicks.length > 0 ? (
+          <ul className="rail-list">
+            {lurkPicks.map(({ streamer, liveMs }) => (
+              <RecommendRow
+                key={streamer.login}
+                streamer={streamer}
+                liveMs={liveMs}
+                now={now}
+                kind="lurk"
+                onAction={onLurk}
+                onJump={onJump}
+              />
+            ))}
+          </ul>
+        ) : (
+          <p className="rail-empty">{lurkEmpty}</p>
+        )}
+
+        <p className="rail-footnote" title={recommendationRule(recommendationSettings, lurkRule, 'lurk')}>
+          <Moon size={12} aria-hidden="true" /> Uses last lurk time.{' '}
+          {recommendationSettings.minPercent}–{recommendationSettings.maxPercent}% of their usual stream length and{' '}
+          {recommendationSettings.includeNeverVisited
+            ? `not lurked on in ${recommendationSettings.minDays}+ days.`
+            : `last lurked on ${recommendationSettings.minDays}+ days ago.`}
+        </p>
+      </section>
+    </>
   );
+}
+
+function recommendationRule(
+  settings: RecommendationSettings,
+  visitRule: string,
+  kind: 'hangout' | 'lurk',
+): string {
+  const subject = kind === 'lurk' ? 'Lurk picks use your last lurk time.' : 'Hangout picks use your last visit time.';
+  return `${subject} Live for ${settings.minPercent}%–${settings.maxPercent}% of their average stream length, and ${visitRule}.`;
 }
 
 function HangoutLogModal({
@@ -195,13 +315,15 @@ function HangoutLogModal({
   };
   const events = data?.events ?? [];
   const retention = data?.retentionDays ?? HISTORY_RETENTION_DAYS;
+  const eventLabel = (type: HistoryPayload['events'][number]['type']) =>
+    type === 'hangout' ? 'Started a hangout' : type === 'lurk' ? 'Started a lurk' : 'Marked a visit';
 
   return (
     <Modal
       open={open}
       onClose={onClose}
       title="Hangout log"
-      subtitle={`Hangouts and visits from the last ${retention} days.`}
+      subtitle={`Hangouts, lurks and visits from the last ${retention} days.`}
     >
       {loading ? (
         <p className="log-empty">Opening your log…</p>
@@ -210,17 +332,26 @@ function HangoutLogModal({
           {error}
         </p>
       ) : events.length === 0 ? (
-        <p className="log-empty">Nothing logged yet. Press Watch or mark a visit, and it will show up here.</p>
+        <p className="log-empty">Nothing logged yet. Press Watch or Lurk, or mark a visit, and it will show up here.</p>
       ) : (
         <ul className="log-list">
           {events.map((event, index) => (
             <li key={`${event.at}-${event.login}-${event.type}-${index}`} className="log-row">
-              <span className={`log-icon ${event.type === 'hangout' ? 'is-hangout' : 'is-visit'}`} aria-hidden="true">
-                {event.type === 'hangout' ? <Clock3 size={15} /> : <Heart size={15} />}
+              <span
+                className={`log-icon ${event.type === 'hangout' ? 'is-hangout' : event.type === 'lurk' ? 'is-lurk' : 'is-visit'}`}
+                aria-hidden="true"
+              >
+                {event.type === 'hangout' ? (
+                  <Clock3 size={15} />
+                ) : event.type === 'lurk' ? (
+                  <Moon size={15} />
+                ) : (
+                  <Heart size={15} />
+                )}
               </span>
               <span className="log-text">
                 <strong>{nameFor(event.login)}</strong>
-                <small>{event.type === 'hangout' ? 'Started a hangout' : 'Marked a visit'}</small>
+                <small>{eventLabel(event.type)}</small>
               </span>
               <span className="log-time" title={formatExact(event.at)}>
                 {new Date(event.at).toLocaleString(undefined, {
@@ -241,11 +372,13 @@ function HangoutLogModal({
 export function RightRail({
   streamers,
   hangout,
+  lurks,
   now,
   recommendations,
   showRecommendations,
   weeklyRecap,
   onWatch,
+  onLurk,
   onJump,
   onResetStreak,
   onEditStreak,
@@ -270,7 +403,7 @@ export function RightRail({
 
   const recommendationSettings = normalizeRecommendationSettings(recommendations);
   const hasRecommendations = showRecommendations && recommendationSettings.enabled;
-  const recapText = `${weeklyRecap.hangouts} ${weeklyRecap.hangouts === 1 ? 'hangout' : 'hangouts'} this week · ${weeklyRecap.friendsVisited} ${weeklyRecap.friendsVisited === 1 ? 'friend' : 'friends'} visited.`;
+  const recapText = `${weeklyRecap.hangouts} ${weeklyRecap.hangouts === 1 ? 'hangout' : 'hangouts'} this week · ${weeklyRecap.lurks} ${weeklyRecap.lurks === 1 ? 'lurk' : 'lurks'} · ${weeklyRecap.friendsVisited} ${weeklyRecap.friendsVisited === 1 ? 'friend' : 'friends'} visited.`;
   const [logOpen, setLogOpen] = useState(false);
   const [streaksOpen, setStreaksOpen] = useState(false);
   const nameFor = (login: string) => {
@@ -304,9 +437,11 @@ export function RightRail({
         <RecommendCard
           streamers={streamers}
           hangout={hangout}
+          lurks={lurks}
           now={now}
           recommendations={recommendations}
           onWatch={onWatch}
+          onLurk={onLurk}
           onJump={onJump}
         />
       )}

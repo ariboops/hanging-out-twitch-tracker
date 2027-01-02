@@ -587,7 +587,7 @@ export function SettingsModal({
             <Sparkles size={17} /> Recommended
           </h3>
           <p className="settings-copy">
-            Choose when a live friend appears in the Recommended card. Picks come from your watchlist only.
+            Choose when a live friend appears in the Recommended hangouts and Recommended lurks cards. Each list uses its own last time: hangouts use last hangout, and lurks use last lurk. Picks come from your watchlist only.
           </p>
           <div className="switch-list">
             <label className="switch-row">
@@ -595,8 +595,8 @@ export function SettingsModal({
                 <Sparkles size={18} />
               </span>
               <span className="switch-text">
-                <strong>Show Recommended card</strong>
-                <small>Turn it off to hide suggestions. Your rules stay saved.</small>
+                <strong>Show Recommended cards</strong>
+                <small>Turn it off to hide both suggestion lists. Your rules stay saved.</small>
               </span>
               <input
                 type="checkbox"
@@ -616,7 +616,7 @@ export function SettingsModal({
               </span>
               <span className="switch-text">
                 <strong>Include never-visited friends</strong>
-                <small>Treat friends you have not watched yet as overdue.</small>
+                <small>Treat friends you have not watched or lurked on yet as overdue.</small>
               </span>
               <input
                 type="checkbox"
@@ -655,7 +655,7 @@ export function SettingsModal({
                 <span aria-hidden="true">days</span>
               </span>
               <span className="field-hint" id="recommend-days-hint">
-                Suggest friends you last visited at least this many days ago.
+                Suggest friends you last visited or lurked on at least this many days ago.
               </span>
             </div>
             <fieldset className="recommend-window">
@@ -719,7 +719,8 @@ export function SettingsModal({
             </fieldset>
           </div>
           <p className="settings-footnote">
-            Recommended only suggests live friends who fit these rules. The current hangout is never suggested.
+            Recommended only suggests live friends who fit these rules. Each list uses its own history (last hangout or last lurk).
+            The current hangout and active lurks are never suggested.
           </p>
           {recommendationError && (
             <p className="form-error" id="recommend-error" role="alert">

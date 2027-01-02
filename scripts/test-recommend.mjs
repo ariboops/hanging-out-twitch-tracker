@@ -28,9 +28,11 @@ function streamer(login, options = {}) {
     liveMinutes = 200,
     avgMinutes = 240,
     visitedDays = null,
+    lurkedDays = null,
     isLive = true,
     hasStart = true,
     visitedAt = null,
+    lurkedAt = null,
   } = options;
   return {
     login,
@@ -46,6 +48,7 @@ function streamer(login, options = {}) {
     favorite: false,
     addedAt: new Date(NOW - 60 * DAY_MS).toISOString(),
     lastVisitedAt: visitedAt ?? (visitedDays === null ? null : new Date(NOW - visitedDays * DAY_MS).toISOString()),
+    lastLurkedAt: lurkedAt ?? (lurkedDays === null ? null : new Date(NOW - lurkedDays * DAY_MS).toISOString()),
   };
 }
 
@@ -187,6 +190,46 @@ check('fresh demo data shows the expected three recommendations in order', () =>
   const { streamers } = getDemoAccountPayload(NOW);
   const picks = recommendStreamers(streamers, NOW).map((pick) => pick.streamer.login);
   assert.deepEqual(picks, ['mossy_mic', 'kettlenerd', 'novacraft']);
+});
+
+check('lurk recommendations use last lurk time instead of last visit time', () => {
+  const recentVisitOldLurk = streamer('lurker', { visitedDays: 1, lurkedDays: 14 });
+  const recentLurkOldVisit = streamer('hanger', { visitedDays: 14, lurkedDays: 1 });
+  const hangouts = recommendStreamers([recentVisitOldLurk, recentLurkOldVisit], NOW).map((p) => p.streamer.login);
+  const lurks = recommendStreamers([recentVisitOldLurk, recentLurkOldVisit], NOW, null, undefined, { kind: 'lurk' }).map(
+    (p) => p.streamer.login,
+  );
+  assert.deepEqual(hangouts, ['hanger']);
+  assert.deepEqual(lurks, ['lurker']);
+});
+
+check('active hangouts and active lurks are excluded from both recommendation lists', () => {
+  const one = streamer('one', { visitedDays: 14, lurkedDays: 14 });
+  const two = streamer('two', { visitedDays: 14, lurkedDays: 14 });
+  const three = streamer('three', { visitedDays: 14, lurkedDays: 14 });
+  const all = [one, two, three];
+  const hangoutPicks = recommendStreamers(all, NOW, 'one', undefined, { excludedLogins: ['two'] }).map(
+    (p) => p.streamer.login,
+  );
+  const lurkPicks = recommendStreamers(all, NOW, 'one', undefined, { kind: 'lurk', excludedLogins: ['two'] }).map(
+    (p) => p.streamer.login,
+  );
+  assert.deepEqual(hangoutPicks, ['three']);
+  assert.deepEqual(lurkPicks, ['three']);
+});
+
+check('never-lurked friends follow includeNeverVisited and fresh demo lurk picks differ', () => {
+  const neverLurked = streamer('never_lurked', { visitedDays: 1, lurkedDays: null });
+  assert.equal(recommendStreamers([neverLurked], NOW, null, undefined, { kind: 'lurk' }).length, 1);
+  assert.equal(
+    recommendStreamers([neverLurked], NOW, null, { includeNeverVisited: false }, { kind: 'lurk' }).length,
+    0,
+  );
+  const { streamers } = getDemoAccountPayload(NOW);
+  const lurks = recommendStreamers(streamers, NOW, null, undefined, { kind: 'lurk' }).map(
+    (pick) => pick.streamer.login,
+  );
+  assert.deepEqual(lurks, ['kettlenerd', 'novacraft']);
 });
 
 console.log(`All ${passed} recommendation checks passed.`);

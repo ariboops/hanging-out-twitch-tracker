@@ -43,6 +43,7 @@ export interface Streamer {
   favorite: boolean;
   addedAt: string;
   lastVisitedAt: string | null;
+  lastLurkedAt: string | null;
   streamStreak: number;
   streamStreakBest: number;
 }
@@ -52,12 +53,21 @@ export interface Hangout {
   startedAt: string;
 }
 
+export interface Lurk {
+  login: string;
+  startedAt: string;
+}
+
+export type LurkSlots = [Lurk | null, Lurk | null];
+export type LurkSlotNumber = 1 | 2;
+
 export interface UndoState {
   label: string;
 }
 
 export interface WeeklyRecap {
   hangouts: number;
+  lurks: number;
   friendsVisited: number;
   topFriend?: string | null;
   newFriend?: string | null;
@@ -66,7 +76,7 @@ export interface WeeklyRecap {
 }
 
 export interface HistoryEvent {
-  type: 'hangout' | 'visit';
+  type: 'hangout' | 'lurk' | 'visit';
   login: string;
   at: string;
 }
@@ -100,6 +110,7 @@ export interface LiveSyncState {
 export interface WatchlistPayload {
   streamers: Streamer[];
   hangout: Hangout | null;
+  lurks: LurkSlots;
   user: User;
   weeklyRecap: WeeklyRecap;
   mode: AppMode;
@@ -110,6 +121,9 @@ export interface WatchlistPayload {
 export interface Meta {
   mode: AppMode;
   twitchConfigured: boolean;
+  twitchClientIdRead: boolean;
+  twitchClientSecretRead: boolean;
+  configFileFound: boolean;
   demoAvailable: boolean;
   desktop: boolean;
   emailResetAvailable: boolean;
@@ -129,9 +143,25 @@ export interface DemoResult extends WatchlistPayload {
 export interface WatchResult {
   streamer: Streamer;
   hangout: Hangout;
+  lurks: LurkSlots;
   statement: string;
   undo: UndoState | null;
   weeklyRecap: WeeklyRecap;
+}
+
+export interface LurkResult {
+  streamer: Streamer;
+  lurks: LurkSlots;
+  lurkSlot: LurkSlotNumber;
+  alreadyLurking: boolean;
+  statement: string;
+  undo: UndoState | null;
+  weeklyRecap: WeeklyRecap;
+}
+
+export interface LurkEndResult {
+  lurks: LurkSlots;
+  undo: UndoState | null;
 }
 
 export interface StreamerResult {
@@ -162,7 +192,7 @@ export interface ToastItem {
   action?: { label: string; onClick: () => void };
 }
 
-export type ColumnKey = 'streamer' | 'live' | 'average' | 'visited' | 'actions';
+export type ColumnKey = 'streamer' | 'live' | 'average' | 'visited' | 'lurked' | 'actions';
 
 declare global {
   interface Window {
