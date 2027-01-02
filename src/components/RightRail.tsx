@@ -147,6 +147,7 @@ export function RecommendCard({
   onLurk,
   onJump,
 }: RecommendCardProps) {
+  const [tab, setTab] = useState<'hangout' | 'lurk'>('hangout');
   const total = streamers.length;
   const recommendationSettings = normalizeRecommendationSettings(recommendations);
   const activeLurkLogins = lurks
@@ -183,87 +184,119 @@ export function RecommendCard({
     : `last lurked on ${recommendationSettings.minDays}+ days ago`;
 
   if (!recommendationSettings.enabled) return null;
+  const isLurk = tab === 'lurk';
+  const activePicks = isLurk ? lurkPicks : hangoutPicks;
+  const activeEmpty = isLurk ? lurkEmpty : hangoutEmpty;
 
   return (
-    <>
-      <section
-        className="rail-card rail-recommend-card"
-        data-kind="hangout"
-        aria-label="Recommended hangouts"
-      >
-        <header className="rail-card-head">
-          <h2 className="rail-title">
-            <Sparkles size={14} aria-hidden="true" /> Recommended hangouts
-          </h2>
-          {hangoutPicks.length > 0 && <span className="rail-head-hint">Click to watch</span>}
-        </header>
-
-        {hangoutPicks.length > 0 ? (
-          <ul className="rail-list">
-            {hangoutPicks.map(({ streamer, liveMs }) => (
-              <RecommendRow
-                key={streamer.login}
-                streamer={streamer}
-                liveMs={liveMs}
-                now={now}
-                kind="hangout"
-                onAction={onWatch}
-                onJump={onJump}
-              />
-            ))}
-          </ul>
-        ) : (
-          <p className="rail-empty">{hangoutEmpty}</p>
+    <section
+      className={`rail-card rail-recommend-card${isLurk ? ' rail-lurk-recommend-card' : ''}`}
+      data-kind={tab}
+      aria-label={isLurk ? 'Recommended lurks' : 'Recommended hangouts'}
+    >
+      <header className="rail-card-head">
+        <h2 className="rail-title">
+          {isLurk ? <Moon size={14} aria-hidden="true" /> : <Sparkles size={14} aria-hidden="true" />}{' '}
+          {isLurk ? 'Recommended lurks' : 'Recommended hangouts'}
+        </h2>
+        {activePicks.length > 0 && (
+          <span className="rail-head-hint">{isLurk ? 'Click to lurk' : 'Click to watch'}</span>
         )}
+      </header>
 
-        <p className="rail-footnote" title={recommendationRule(recommendationSettings, visitRule, 'hangout')}>
-          <Sparkles size={12} aria-hidden="true" /> {recommendationSettings.minPercent}–
-          {recommendationSettings.maxPercent}% of their usual stream length and{' '}
-          {recommendationSettings.includeNeverVisited
-            ? `not visited in ${recommendationSettings.minDays}+ days.`
-            : `last visited ${recommendationSettings.minDays}+ days ago.`}
-        </p>
-      </section>
+      <div className="rail-recommend-tabs" role="tablist" aria-label="Recommendation type">
+        <button
+          type="button"
+          role="tab"
+          id="recommend-hangout-tab"
+          aria-selected={!isLurk}
+          aria-controls="recommend-hangout-panel"
+          className={`rail-recommend-tab${!isLurk ? ' is-active' : ''}`}
+          onClick={() => setTab('hangout')}
+        >
+          <Sparkles size={13} aria-hidden="true" /> Hangouts
+        </button>
+        <button
+          type="button"
+          role="tab"
+          id="recommend-lurk-tab"
+          aria-selected={isLurk}
+          aria-controls="recommend-lurk-panel"
+          className={`rail-recommend-tab rail-recommend-tab-lurk${isLurk ? ' is-active' : ''}`}
+          onClick={() => setTab('lurk')}
+        >
+          <Moon size={13} aria-hidden="true" /> Lurks
+        </button>
+      </div>
 
-      <section
-        className="rail-card rail-recommend-card rail-lurk-recommend-card"
-        data-kind="lurk"
-        aria-label="Recommended lurks"
-      >
-        <header className="rail-card-head">
-          <h2 className="rail-title">
-            <Moon size={14} aria-hidden="true" /> Recommended lurks
-          </h2>
-          {lurkPicks.length > 0 && <span className="rail-head-hint">Click to lurk</span>}
-        </header>
+      {!isLurk ? (
+        <div
+          id="recommend-hangout-panel"
+          className="rail-recommend-panel"
+          role="tabpanel"
+          aria-labelledby="recommend-hangout-tab"
+        >
+          {hangoutPicks.length > 0 ? (
+            <ul className="rail-list">
+              {hangoutPicks.map(({ streamer, liveMs }) => (
+                <RecommendRow
+                  key={streamer.login}
+                  streamer={streamer}
+                  liveMs={liveMs}
+                  now={now}
+                  kind="hangout"
+                  onAction={onWatch}
+                  onJump={onJump}
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className="rail-empty">{activeEmpty}</p>
+          )}
 
-        {lurkPicks.length > 0 ? (
-          <ul className="rail-list">
-            {lurkPicks.map(({ streamer, liveMs }) => (
-              <RecommendRow
-                key={streamer.login}
-                streamer={streamer}
-                liveMs={liveMs}
-                now={now}
-                kind="lurk"
-                onAction={onLurk}
-                onJump={onJump}
-              />
-            ))}
-          </ul>
-        ) : (
-          <p className="rail-empty">{lurkEmpty}</p>
-        )}
+          <p className="rail-footnote" title={recommendationRule(recommendationSettings, visitRule, 'hangout')}>
+            <Sparkles size={12} aria-hidden="true" /> {recommendationSettings.minPercent}–
+            {recommendationSettings.maxPercent}% of their usual stream length and{' '}
+            {recommendationSettings.includeNeverVisited
+              ? `not visited in ${recommendationSettings.minDays}+ days.`
+              : `last visited ${recommendationSettings.minDays}+ days ago.`}
+          </p>
+        </div>
+      ) : (
+        <div
+          id="recommend-lurk-panel"
+          className="rail-recommend-panel"
+          role="tabpanel"
+          aria-labelledby="recommend-lurk-tab"
+        >
+          {lurkPicks.length > 0 ? (
+            <ul className="rail-list">
+              {lurkPicks.map(({ streamer, liveMs }) => (
+                <RecommendRow
+                  key={streamer.login}
+                  streamer={streamer}
+                  liveMs={liveMs}
+                  now={now}
+                  kind="lurk"
+                  onAction={onLurk}
+                  onJump={onJump}
+                />
+              ))}
+            </ul>
+          ) : (
+            <p className="rail-empty">{activeEmpty}</p>
+          )}
 
-        <p className="rail-footnote" title={recommendationRule(recommendationSettings, lurkRule, 'lurk')}>
-          <Moon size={12} aria-hidden="true" /> Uses last lurk time.{' '}
-          {recommendationSettings.minPercent}–{recommendationSettings.maxPercent}% of their usual stream length and{' '}
-          {recommendationSettings.includeNeverVisited
-            ? `not lurked on in ${recommendationSettings.minDays}+ days.`
-            : `last lurked on ${recommendationSettings.minDays}+ days ago.`}
-        </p>
-      </section>
-    </>
+          <p className="rail-footnote" title={recommendationRule(recommendationSettings, lurkRule, 'lurk')}>
+            <Moon size={12} aria-hidden="true" /> Uses last lurk time.{' '}
+            {recommendationSettings.minPercent}–{recommendationSettings.maxPercent}% of their usual stream length and{' '}
+            {recommendationSettings.includeNeverVisited
+              ? `not lurked on in ${recommendationSettings.minDays}+ days.`
+              : `last lurked on ${recommendationSettings.minDays}+ days ago.`}
+          </p>
+        </div>
+      )}
+    </section>
   );
 }
 

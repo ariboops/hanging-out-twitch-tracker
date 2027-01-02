@@ -36,13 +36,15 @@ import {
   normalizeTheme,
   type PaletteThemeId,
 } from '../../shared/themes.mjs';
-import type { AlertMode, DemoResult, RecapRange, ThemeId, ToastItem, ToastTone, UpdateInfo, User, WatchlistPayload } from '../types';
+import type { AlertMode, DemoResult, Meta, RecapRange, ThemeId, ToastItem, ToastTone, UpdateInfo, User, WatchlistPayload } from '../types';
 import { AvatarPicker } from './AvatarPicker';
 import { Modal } from './Modal';
+import { TwitchKeyCheck } from './TwitchKeyCheck';
 
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
+  meta: Meta;
   user: User;
   mode: 'demo' | 'twitch';
   systemTheme: PaletteThemeId;
@@ -50,6 +52,7 @@ interface SettingsModalProps {
   onUpdated: (user: User) => void;
   onDemoData: (data: WatchlistPayload, options?: { alerts?: boolean }) => void;
   onUndo?: () => void;
+  onOpenImport: () => void;
   pushToast: (message: string, tone?: ToastTone, action?: ToastItem['action']) => void;
 }
 
@@ -88,6 +91,7 @@ function recommendationFormFrom(user: User): RecommendationFormState {
 export function SettingsModal({
   open,
   onClose,
+  meta,
   user,
   mode,
   systemTheme,
@@ -95,6 +99,7 @@ export function SettingsModal({
   onUpdated,
   onDemoData,
   onUndo,
+  onOpenImport,
   pushToast,
 }: SettingsModalProps) {
   const [displayName, setDisplayName] = useState(user.displayName);
@@ -391,6 +396,20 @@ export function SettingsModal({
       }
     >
       <form id="settings-form" className="settings-form" onSubmit={handleSave} noValidate>
+        <TwitchKeyCheck meta={meta} />
+        <section className="settings-section settings-import">
+          <h3 className="settings-heading">
+            <Download size={17} /> Import
+          </h3>
+          <p className="settings-copy">
+            Bring your Twitch follows into your watchlist, or paste a list of channel names or links.
+          </p>
+          <div className="settings-actions">
+            <button type="button" className="btn btn-soft" onClick={onOpenImport} disabled={busy}>
+              <Download size={16} /> Import follows
+            </button>
+          </div>
+        </section>
         <section className="settings-section settings-appearance">
           <h3 className="settings-heading">
             <Palette size={17} /> Appearance
@@ -587,7 +606,7 @@ export function SettingsModal({
             <Sparkles size={17} /> Recommended
           </h3>
           <p className="settings-copy">
-            Choose when a live friend appears in the Recommended hangouts and Recommended lurks cards. Each list uses its own last time: hangouts use last hangout, and lurks use last lurk. Picks come from your watchlist only.
+            Choose when a live friend appears in the Recommended hangouts and Recommended lurks tabs. Each tab uses its own last time: hangouts use last hangout, and lurks use last lurk. Picks come from your watchlist only.
           </p>
           <div className="switch-list">
             <label className="switch-row">

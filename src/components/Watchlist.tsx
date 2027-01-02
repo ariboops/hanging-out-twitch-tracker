@@ -67,7 +67,7 @@ interface WatchlistProps {
   onToggleFavorite: (login: string, favorite: boolean) => Promise<void>;
   onSetNickname: (login: string, nickname: string) => Promise<boolean>;
   onRemove: (login: string) => Promise<void>;
-  onOpenImport: () => void;
+  onOpenSettings: () => void;
   pushToast: (message: string, tone?: ToastTone) => void;
 }
 
@@ -230,7 +230,7 @@ export function Watchlist({
   onToggleFavorite,
   onSetNickname,
   onRemove,
-  onOpenImport,
+  onOpenSettings,
   pushToast,
 }: WatchlistProps) {
   const [search, setSearch] = useState('');
@@ -438,8 +438,8 @@ export function Watchlist({
 
   if (total === 0) {
     emptyTitle = 'Your watchlist is waiting';
-    emptyText = 'Use Add Streamer on the left, or import your following list to bring everyone over at once.';
-    emptyAction = { label: 'Import follows', run: onOpenImport };
+    emptyText = 'Use Add Streamer on the left, or open Settings to import your following list.';
+    emptyAction = { label: 'Open Settings', run: onOpenSettings };
   } else if (searching) {
     emptyTitle = `No one matches “${search.trim()}”`;
     emptyText = 'Search looks through your whole list, including offline friends. Try another name or clear the search.';

@@ -414,6 +414,7 @@ try {
   const { formatAverageStream, formatCount, formatUsualStart, predictStreamEnd } =
     await vite.ssrLoadModule('/src/lib/format.ts');
   const { AuthScreen } = await vite.ssrLoadModule('/src/components/AuthScreen.tsx');
+  const { SettingsModal } = await vite.ssrLoadModule('/src/components/SettingsModal.tsx');
   const { renderToStaticMarkup } = await import('react-dom/server');
   const authMarkup = renderToStaticMarkup(
     React.createElement(AuthScreen, {
@@ -441,83 +442,95 @@ try {
     }),
   );
 
-  const readyAuthMarkup = renderToStaticMarkup(
-    React.createElement(AuthScreen, {
-      meta: {
-        mode: 'twitch',
-        twitchConfigured: true,
-        twitchClientIdRead: true,
-        twitchClientSecretRead: true,
-        configFileFound: true,
-        configFile: 'C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env',
-        demoAvailable: true,
-        desktop: true,
-        callbackUrl: 'http://localhost/api/twitch/import/callback',
-      },
-      onAuthed: async () => {},
-      pushToast: () => {},
-    }),
-  );
-  const readyAuthText = markupText(readyAuthMarkup);
   check(
-    'the sign-in screen shows a key check with config.env and both keys read',
-    readyAuthText.includes('Twitch key check') &&
-      readyAuthText.includes('config.env Found') &&
-      readyAuthText.includes('TWITCH_CLIENT_ID Read') &&
-      readyAuthText.includes('TWITCH_CLIENT_SECRET Read') &&
-      readyAuthText.includes('Ready'),
-    readyAuthText.slice(0, 500),
+    'the sign-in screen does not show the Twitch key check',
+    !authMarkup.includes('key-check') && !markupText(authMarkup).includes('Twitch key check'),
+    authMarkup.slice(0, 300),
   );
 
-  const partialAuthMarkup = renderToStaticMarkup(
-    React.createElement(AuthScreen, {
-      meta: {
+  const renderSettings = (meta) =>
+    renderToStaticMarkup(
+      React.createElement(SettingsModal, {
+        open: true,
+        onClose: () => {},
+        meta,
+        user: demo.user,
         mode: 'demo',
-        twitchConfigured: false,
-        twitchClientIdRead: true,
-        twitchClientSecretRead: false,
-        configFileFound: true,
-        configFile: 'C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env',
-        demoAvailable: true,
-        desktop: true,
-        callbackUrl: 'http://localhost/api/twitch/import/callback',
-      },
-      onAuthed: async () => {},
-      pushToast: () => {},
-    }),
-  );
-  const partialAuthText = markupText(partialAuthMarkup);
+        systemTheme: SYSTEM_LIGHT_THEME,
+        onThemePreview: () => {},
+        onUpdated: () => {},
+        onDemoData: () => {},
+        onOpenImport: () => {},
+        pushToast: () => {},
+      }),
+    );
+  const settingsKeyCheckFirst = (markup) => /<form[^>]*class="settings-form"[^>]*><section class="key-check"/.test(markup);
+
+  const readySettingsMarkup = renderSettings({
+    mode: 'twitch',
+    twitchConfigured: true,
+    twitchClientIdRead: true,
+    twitchClientSecretRead: true,
+    configFileFound: true,
+    configFile: 'C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env',
+    demoAvailable: true,
+    desktop: true,
+    emailResetAvailable: false,
+    callbackUrl: 'http://localhost/api/twitch/import/callback',
+  });
+  const readySettingsText = markupText(readySettingsMarkup);
   check(
-    'the key check names a missing Twitch key and tells the user to restart',
-    partialAuthText.includes('config.env Found') &&
-      partialAuthText.includes('TWITCH_CLIENT_ID Read') &&
-      partialAuthText.includes('TWITCH_CLIENT_SECRET Missing') &&
-      partialAuthText.includes('Check keys') &&
-      partialAuthText.includes('Check both key names in config.env, then restart Hanging Out.'),
-    partialAuthText.slice(0, 600),
+    'Settings shows the key check at the top with config.env and both keys read',
+    settingsKeyCheckFirst(readySettingsMarkup) &&
+      readySettingsText.includes('Twitch key check') &&
+      readySettingsText.includes('config.env Found') &&
+      readySettingsText.includes('TWITCH_CLIENT_ID Read') &&
+      readySettingsText.includes('TWITCH_CLIENT_SECRET Read') &&
+      readySettingsText.includes('Ready'),
+    readySettingsText.slice(0, 500),
   );
 
-  const missingFileMarkup = renderToStaticMarkup(
-    React.createElement(AuthScreen, {
-      meta: {
-        mode: 'demo',
-        twitchConfigured: false,
-        twitchClientIdRead: false,
-        twitchClientSecretRead: false,
-        configFileFound: false,
-        configFile: 'C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env',
-        demoAvailable: true,
-        desktop: true,
-        callbackUrl: 'http://localhost/api/twitch/import/callback',
-      },
-      onAuthed: async () => {},
-      pushToast: () => {},
-    }),
+  const partialSettingsMarkup = renderSettings({
+    mode: 'demo',
+    twitchConfigured: false,
+    twitchClientIdRead: true,
+    twitchClientSecretRead: false,
+    configFileFound: true,
+    configFile: 'C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env',
+    demoAvailable: true,
+    desktop: true,
+    emailResetAvailable: false,
+    callbackUrl: 'http://localhost/api/twitch/import/callback',
+  });
+  const partialSettingsText = markupText(partialSettingsMarkup);
+  check(
+    'the Settings key check names a missing Twitch key and tells the user to restart',
+    settingsKeyCheckFirst(partialSettingsMarkup) &&
+      partialSettingsText.includes('config.env Found') &&
+      partialSettingsText.includes('TWITCH_CLIENT_ID Read') &&
+      partialSettingsText.includes('TWITCH_CLIENT_SECRET Missing') &&
+      partialSettingsText.includes('Check keys') &&
+      partialSettingsText.includes('Check both key names in config.env, then restart Hanging Out.'),
+    partialSettingsText.slice(0, 600),
   );
+
+  const missingFileMarkup = renderSettings({
+    mode: 'demo',
+    twitchConfigured: false,
+    twitchClientIdRead: false,
+    twitchClientSecretRead: false,
+    configFileFound: false,
+    configFile: 'C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env',
+    demoAvailable: true,
+    desktop: true,
+    emailResetAvailable: false,
+    callbackUrl: 'http://localhost/api/twitch/import/callback',
+  });
   const missingFileText = markupText(missingFileMarkup);
   check(
-    'the key check shows when config.env was not found and where to put it',
-    missingFileText.includes('config.env Not found') &&
+    'the Settings key check shows when config.env was not found and where to put it',
+    settingsKeyCheckFirst(missingFileMarkup) &&
+      missingFileText.includes('config.env Not found') &&
       missingFileText.includes('TWITCH_CLIENT_ID Missing') &&
       missingFileText.includes('TWITCH_CLIENT_SECRET Missing') &&
       missingFileText.includes('Save both keys in C:\\Users\\friend\\AppData\\Roaming\\Hanging Out\\config.env, then restart Hanging Out.'),
@@ -847,16 +860,10 @@ try {
   });
   await waitFor(() => container.querySelectorAll('.streamer-row').length === 12, 'the watchlist rows');
 
-  const sidebarKeyRows = [...container.querySelectorAll('.sidebar .key-check-row')].map((row) => ({
-    label: normalizedText(row.querySelector('.key-check-label')),
-    value: normalizedText(row.querySelector('.key-check-value')),
-  }));
   check(
-    'the main sidebar shows the Twitch key check without opening Import',
-    normalizedText(container.querySelector('.sidebar .key-check')).includes('Twitch key check') &&
-      sidebarKeyRows.some((row) => row.label === 'TWITCH_CLIENT_ID' && row.value === 'Missing') &&
-      sidebarKeyRows.some((row) => row.label === 'TWITCH_CLIENT_SECRET' && row.value === 'Missing'),
-    JSON.stringify(sidebarKeyRows),
+    'the main sidebar no longer shows the Twitch key check',
+    !container.querySelector('.sidebar .key-check'),
+    JSON.stringify({ count: container.querySelectorAll('.sidebar .key-check').length }),
   );
 
   // ---------- Stream streaks ----------
@@ -1570,6 +1577,53 @@ try {
   };
 
   await openSettings();
+  const settingsKeyRows = [...container.querySelectorAll('.modal .key-check-row')].map((row) => ({
+    label: normalizedText(row.querySelector('.key-check-label')),
+    value: normalizedText(row.querySelector('.key-check-value')),
+  }));
+  check(
+    'the Settings dialog shows the Twitch key check at the top',
+    container.querySelector('.settings-form')?.firstElementChild?.classList.contains('key-check') &&
+      normalizedText(container.querySelector('.modal .key-check')).includes('Twitch key check') &&
+      settingsKeyRows.some((row) => row.label === 'TWITCH_CLIENT_ID' && row.value === 'Missing') &&
+      settingsKeyRows.some((row) => row.label === 'TWITCH_CLIENT_SECRET' && row.value === 'Missing'),
+    JSON.stringify({ firstClass: container.querySelector('.settings-form')?.firstElementChild?.className, rows: settingsKeyRows }),
+  );
+  const settingsImportButton = () =>
+    [...container.querySelectorAll('.settings-form .settings-import button')].find(
+      (button) => normalizedText(button) === 'Import follows',
+    );
+  check(
+    'the sidebar has no Import button and Settings holds Import follows',
+    ![...container.querySelectorAll('.sidebar button')].some((button) => normalizedText(button) === 'Import') &&
+      Boolean(settingsImportButton()) &&
+      normalizedText(container.querySelector('.settings-import .settings-heading')) === 'Import',
+    JSON.stringify({
+      sidebarButtons: [...container.querySelectorAll('.sidebar button')].map((button) => normalizedText(button)),
+      settingsImport: normalizedText(container.querySelector('.settings-import')),
+    }),
+  );
+  await act(async () => {
+    settingsImportButton()?.click();
+  });
+  await waitFor(
+    () =>
+      !container.querySelector('#settings-form') &&
+      normalizedText(container.querySelector('.modal-head h2')) === 'Import your Twitch follows',
+    'the Import dialog to open from Settings',
+  );
+  check(
+    'Import follows in Settings closes Settings and opens the Import dialog',
+    normalizedText(container.querySelector('.modal-head h2')) === 'Import your Twitch follows' &&
+      Boolean(container.querySelector('.import-option')) &&
+      !container.querySelector('#settings-form'),
+    normalizedText(container.querySelector('.modal-head')),
+  );
+  await act(async () => {
+    container.querySelector('.modal-close')?.click();
+  });
+  await waitFor(() => !container.querySelector('.modal'), 'the Import dialog to close');
+  await openSettings();
   await checkUpdates('Version 1.2.0 is ready. You have 1.0.0.', 'the update-available message');
   const updateLink = container.querySelector('.update-ready a');
   check(
@@ -2119,16 +2173,21 @@ try {
     () =>
       container.querySelectorAll('.streamer-row').length === 12 &&
       Boolean(container.querySelector('.hangout-card')) &&
-      Boolean(container.querySelector('.rail-recommend-card[data-kind="lurk"]')),
-    'the app with separate hangout and lurk recommendations',
+      Boolean(container.querySelector('.rail-recommend-card')) &&
+      container.querySelectorAll('.rail-recommend-card [role="tab"]').length === 2,
+    'the app with tabbed hangout and lurk recommendations',
   );
   const hangoutSection = container.querySelector('.hangout-section');
   const panelTab = (name) =>
     [...(hangoutSection?.querySelectorAll('[role="tab"]') ?? [])].find((button) =>
       normalizedText(button).startsWith(name),
     );
-  const hangoutCards = () => [...container.querySelectorAll('.rail-recommend-card')];
-  const cardFor = (kind) => container.querySelector(`.rail-recommend-card[data-kind="${kind}"]`);
+  const recommendCard = () => container.querySelector('.rail-recommend-card');
+  const recommendTab = (kind) =>
+    [...(recommendCard()?.querySelectorAll('[role="tab"]') ?? [])].find(
+      (button) => normalizedText(button) === (kind === 'hangout' ? 'Hangouts' : 'Lurks'),
+    );
+  const cardFor = (kind) => (recommendCard()?.getAttribute('data-kind') === kind ? recommendCard() : null);
   const pickNamesIn = (kind) =>
     [...(cardFor(kind)?.querySelectorAll('.rail-rec-row, .rail-lurk-row') ?? [])].map(
       (row) => normalizedText(row.querySelector('.rail-row-text strong')),
@@ -2154,17 +2213,42 @@ try {
     JSON.stringify(lurkBoxes().map((box) => normalizedText(box))),
   );
   check(
-    'recommendations split into separate hangout and lurk cards with their own history',
-    hangoutCards().length === 2 &&
-      normalizedText(cardFor('hangout')?.querySelector('.rail-title')) === 'Recommended hangouts' &&
-      normalizedText(cardFor('lurk')?.querySelector('.rail-title')) === 'Recommended lurks' &&
-      pickNamesIn('hangout').join(',') === 'Mossy Mic,Nova Craft' &&
+    'the Recommended card has Hangouts and Lurks tabs',
+    container.querySelectorAll('.rail-recommend-card').length === 1 &&
+      normalizedText(recommendCard()?.querySelector('.rail-title')) === 'Recommended hangouts' &&
+      recommendCard()?.querySelector('[role="tablist"]')?.getAttribute('aria-label') === 'Recommendation type' &&
+      normalizedText(recommendTab('hangout')) === 'Hangouts' &&
+      normalizedText(recommendTab('lurk')) === 'Lurks' &&
+      recommendTab('hangout')?.getAttribute('aria-selected') === 'true' &&
+      recommendTab('lurk')?.getAttribute('aria-selected') === 'false' &&
+      recommendTab('hangout')?.getAttribute('aria-controls') === 'recommend-hangout-panel' &&
+      Boolean(container.querySelector('#recommend-hangout-panel[role="tabpanel"]')) &&
+      cardFor('lurk') === null &&
+      pickNamesIn('hangout').join(',') === 'Mossy Mic,Nova Craft',
+    JSON.stringify({ tabs: [normalizedText(recommendTab('hangout')), normalizedText(recommendTab('lurk'))], hangout: pickNamesIn('hangout') }),
+  );
+  await act(async () => {
+    recommendTab('lurk')?.click();
+  });
+  await waitFor(
+    () => cardFor('lurk') && normalizedText(cardFor('lurk')?.querySelector('.rail-title')) === 'Recommended lurks',
+    'the Recommended lurks tab',
+  );
+  check(
+    'the Lurks tab shows lurk picks and rules and hides hangout picks',
+    recommendTab('lurk')?.getAttribute('aria-selected') === 'true' &&
+      recommendTab('hangout')?.getAttribute('aria-selected') === 'false' &&
+      recommendTab('lurk')?.getAttribute('aria-controls') === 'recommend-lurk-panel' &&
+      Boolean(container.querySelector('#recommend-lurk-panel[role="tabpanel"]')) &&
+      cardFor('hangout') === null &&
+      container.querySelectorAll('.rail-recommend-card').length === 1 &&
       pickNamesIn('lurk').join(',') === 'Nova Craft' &&
       (cardFor('lurk')?.querySelector('.rail-lurk-main')?.getAttribute('aria-label') ?? '').startsWith(
         'Lurk on Nova Craft:',
       ) &&
-      normalizedText(cardFor('lurk')?.querySelector('.rail-footnote')).includes('Uses last lurk time.'),
-    JSON.stringify({ hangout: pickNamesIn('hangout'), lurk: pickNamesIn('lurk') }),
+      normalizedText(cardFor('lurk')?.querySelector('.rail-footnote')).includes('Uses last lurk time.') &&
+      normalizedText(cardFor('lurk')?.querySelector('.rail-head-hint')) === 'Click to lurk',
+    JSON.stringify({ lurk: pickNamesIn('lurk'), lurkText: normalizedText(cardFor('lurk')) }),
   );
   await act(async () => {
     cardFor('lurk')?.querySelector('.rail-lurk-main')?.click();
@@ -2186,7 +2270,6 @@ try {
       novaRowAfterLurk?.querySelector('.lurk-action')?.getAttribute('aria-pressed') === 'true' &&
       container.querySelector('.streamer-row[data-login="kettlenerd"]')?.classList.contains('is-hangout') &&
       weeklyRecap.lurks === 4 &&
-      pickNamesIn('hangout').join(',') === 'Mossy Mic' &&
       normalizedText(cardFor('lurk')?.querySelector('.rail-empty')).includes('only one other stream while you hang out') &&
       normalizedText(container.querySelector('.lurk-rule-note')) === 'While you hang out, you can lurk on one other stream.',
     JSON.stringify({
@@ -2194,9 +2277,23 @@ try {
       ruleNote: normalizedText(container.querySelector('.lurk-rule-note')),
       lurkCell: normalizedText(novaRowAfterLurk?.querySelector('.lurked-cell')),
       hangoutCell: normalizedText(novaRowAfterLurk?.querySelector('.visited-cell')),
-      hangoutPicks: pickNamesIn('hangout'),
       lurkText: normalizedText(cardFor('lurk')),
     }),
+  );
+  await act(async () => {
+    recommendTab('hangout')?.click();
+  });
+  await waitFor(
+    () => cardFor('hangout') && pickNamesIn('hangout').join(',') === 'Mossy Mic',
+    'the Hangouts tab after starting a lurk',
+  );
+  check(
+    'the Hangouts tab drops the watched pick after a lurk starts',
+    recommendTab('hangout')?.getAttribute('aria-selected') === 'true' &&
+      cardFor('hangout') !== null &&
+      cardFor('lurk') === null &&
+      pickNamesIn('hangout').join(',') === 'Mossy Mic',
+    JSON.stringify({ picks: pickNamesIn('hangout'), kind: recommendCard()?.getAttribute('data-kind') }),
   );
   await act(async () => {
     container.querySelector('.streamer-row[data-login="mossy_mic"] .lurk-action')?.click();
@@ -2234,20 +2331,35 @@ try {
       weeklyRecap.lurks === 5,
     'the second lurk in Lurk 2',
   );
+  await act(async () => {
+    recommendTab('lurk')?.click();
+  });
+  await waitFor(
+    () =>
+      cardFor('lurk') &&
+      normalizedText(cardFor('lurk')?.querySelector('.rail-empty')).includes('Both lurk slots are full'),
+    'the full lurk slots message in Recommended lurks',
+  );
+  const fullLurkCardText = normalizedText(cardFor('lurk'));
+  await act(async () => {
+    recommendTab('hangout')?.click();
+  });
+  await waitFor(() => Boolean(cardFor('hangout')), 'the Hangouts tab after two lurks');
+  const fullHangoutCardText = normalizedText(cardFor('hangout'));
   check(
     'without a hangout, two lurks run in Lurk 1 and Lurk 2 and the lurk card says both slots are full',
     lurkBoxes().slice(0, 2).every((box) => box.classList.contains('is-active')) &&
       normalizedText(container.querySelector('.lurk-box[data-slot="2"] .lurk-person-text strong')) === 'Mossy Mic' &&
       clipboardWrites.includes('currently lurking at https://twitch.tv/mossy_mic') &&
-      normalizedText(cardFor('lurk')?.querySelector('.rail-empty')).includes('Both lurk slots are full') &&
+      fullLurkCardText.includes('Both lurk slots are full') &&
       normalizedText(container.querySelector('.lurk-rule-note')) ===
         'Both lurk slots are busy. Watch a friend to choose which lurk to replace.' &&
-      !normalizedText(cardFor('hangout')).includes('End one lurk before you start a hangout.'),
+      !fullHangoutCardText.includes('End one lurk before you start a hangout.'),
     JSON.stringify({
       lurks,
       ruleNote: normalizedText(container.querySelector('.lurk-rule-note')),
-      lurkCard: normalizedText(cardFor('lurk')),
-      hangoutCard: normalizedText(cardFor('hangout')),
+      lurkCard: fullLurkCardText,
+      hangoutCard: fullHangoutCardText,
     }),
   );
   await act(async () => {
@@ -2294,6 +2406,13 @@ try {
   await waitFor(
     () => hangout?.login === 'kettlenerd' && lurks[0] === null && lurks[1]?.login === 'mossy_mic' && !container.querySelector('.modal'),
     'replacing Lurk 1 with a hangout on Kettle Nerd',
+  );
+  await act(async () => {
+    recommendTab('lurk')?.click();
+  });
+  await waitFor(
+    () => normalizedText(cardFor('lurk')?.querySelector('.rail-empty')).includes('only one other stream while you hang out'),
+    'the lurk recommendations after replacing a lurk',
   );
   check(
     'picking Lurk 1 ends that lurk, keeps Lurk 2, and starts the hangout with Undo',

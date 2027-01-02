@@ -6,7 +6,6 @@ import {
   Check,
   Clock3,
   Copy,
-  Download,
   ExternalLink,
   Hourglass,
   LogOut,
@@ -29,12 +28,10 @@ import {
   predictStreamEnd,
   streamerName,
 } from '../lib/format';
-import type { LurkSlotNumber, LurkSlots, Meta, Streamer, User } from '../types';
+import type { LurkSlotNumber, LurkSlots, Streamer, User } from '../types';
 import { Logo } from './Logo';
-import { TwitchKeyCheck } from './TwitchKeyCheck';
 
 interface SidebarProps {
-  meta: Meta;
   user: User;
   hangout: { login: string; startedAt: string } | null;
   streamer: Streamer | null;
@@ -48,7 +45,6 @@ interface SidebarProps {
   onEndHangout: () => Promise<void>;
   onEndLurk: (slot: LurkSlotNumber) => Promise<void>;
   onAddStreamer: (channel: string) => Promise<boolean>;
-  onOpenImport: () => void;
   onUndo: () => Promise<void>;
   onOpenSettings: () => void;
   onLogout: () => Promise<void>;
@@ -57,7 +53,6 @@ interface SidebarProps {
 type HangoutPanelTab = 'hangout' | 'lurk';
 
 export function Sidebar({
-  meta,
   user,
   hangout,
   streamer,
@@ -71,7 +66,6 @@ export function Sidebar({
   onEndHangout,
   onEndLurk,
   onAddStreamer,
-  onOpenImport,
   onUndo,
   onOpenSettings,
   onLogout,
@@ -239,10 +233,6 @@ export function Sidebar({
               <Plus size={16} /> {adding ? 'Adding…' : 'Add Streamer'}
             </button>
           </form>
-          <button type="button" className="side-action-btn" onClick={onOpenImport}>
-            <Download size={16} />
-            <span>Import</span>
-          </button>
           <button
             type="button"
             className={`side-action-btn side-undo-btn ${undoLabel ? 'is-ready' : ''}`}
@@ -258,8 +248,6 @@ export function Sidebar({
           </button>
           <p className="side-undo-note">Undo steps are not saved. They reset when you quit Hanging Out.</p>
         </section>
-
-        <TwitchKeyCheck meta={meta} />
 
         <section className="hangout-section" ref={hangoutSectionRef} aria-label="Current hangout and lurks">
           <div className="side-eyebrow">

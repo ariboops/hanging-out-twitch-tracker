@@ -1531,12 +1531,6 @@ select:focus-visible,
   font-size: 11px;
 }
 
-.auth-card .key-check {
-  margin: 14px 0 2px;
-  border-color: var(--border-soft);
-  background: var(--surface-tint);
-}
-
 .key-check-head {
   display: flex;
   align-items: center;
@@ -1632,51 +1626,6 @@ select:focus-visible,
   color: var(--ink-soft);
   font-size: 9.5px;
   font-weight: 700;
-}
-
-.sidebar .key-check {
-  margin: 0 2px 16px;
-  border-color: rgba(255, 255, 255, 0.1);
-  background: rgba(255, 255, 255, 0.055);
-  color: #d8cfe7;
-}
-
-.sidebar .key-check-head {
-  color: #b6aac9;
-}
-
-.sidebar .key-check-head svg {
-  color: #ffb1c0;
-}
-
-.sidebar .key-check-label {
-  color: #eadff7;
-}
-
-.sidebar .key-check-value {
-  color: #8fe0c5;
-}
-
-.sidebar .key-check-row.is-missing .key-check-value {
-  color: #ffb1c0;
-}
-
-.sidebar .key-check-note {
-  color: #b6aac9;
-}
-
-.sidebar .key-check-note code {
-  color: #f3ecff;
-}
-
-.sidebar .key-check-state.is-ready {
-  background: rgba(46, 171, 135, 0.2);
-  color: #9ae6cf;
-}
-
-.sidebar .key-check-state.is-warning {
-  background: rgba(255, 196, 120, 0.16);
-  color: #ffd7a1;
 }
 
 /* ---------- Boot screen ---------- */
@@ -3714,6 +3663,73 @@ body.is-resizing-side * {
   border-color: var(--rec-card-border);
   background: var(--rec-card-bg);
   box-shadow: 0 10px 26px rgba(210, 146, 44, 0.08);
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease;
+}
+
+.rail-recommend-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid color-mix(in srgb, var(--gold) 22%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--gold) 8%, var(--surface-tint));
+}
+
+.rail-recommend-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 29px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.rail-recommend-tab:hover {
+  color: var(--ink);
+}
+
+.rail-recommend-tab.is-active {
+  background: var(--surface-raised);
+  color: var(--ink);
+  box-shadow: 0 2px 8px rgba(66, 46, 86, 0.1);
+}
+
+.rail-recommend-tab:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+}
+
+.rail-recommend-tab-lurk:focus-visible {
+  outline-color: var(--accent);
+}
+
+.rail-recommend-tab svg {
+  flex-shrink: 0;
+  color: var(--gold);
+}
+
+.rail-recommend-tab-lurk svg {
+  color: var(--accent);
+}
+
+.rail-recommend-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .rail-card-head {
@@ -3775,6 +3791,11 @@ body.is-resizing-side * {
 .rail-lurk-recommend-card .rail-title svg,
 .rail-lurk-recommend-card .rail-footnote svg {
   color: var(--accent);
+}
+
+.rail-lurk-recommend-card .rail-recommend-tabs {
+  border-color: color-mix(in srgb, var(--accent) 22%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-tint));
 }
 
 .rail-lurk-recommend-card {
@@ -4877,6 +4898,10 @@ body.is-resizing-side * {
   display: flex;
   flex-direction: column;
   gap: 22px;
+}
+
+.settings-form > .key-check {
+  margin: 0;
 }
 
 .settings-section {

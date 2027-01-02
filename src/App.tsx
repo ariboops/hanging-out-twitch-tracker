@@ -997,7 +997,6 @@ export default function App() {
       ) : (
         <div className="app-shell" style={sideVars}>
           <Sidebar
-            meta={meta}
             user={user}
             hangout={hangout}
             streamer={hangoutStreamer}
@@ -1011,7 +1010,6 @@ export default function App() {
             onEndHangout={handleEndHangout}
             onEndLurk={handleEndLurk}
             onAddStreamer={handleAddStreamer}
-            onOpenImport={() => setImportOpen(true)}
             onUndo={handleUndo}
             onOpenSettings={openSettings}
             onLogout={handleLogout}
@@ -1063,7 +1061,7 @@ export default function App() {
             onToggleFavorite={handleToggleFavorite}
             onSetNickname={handleSetNickname}
             onRemove={handleRemove}
-            onOpenImport={() => setImportOpen(true)}
+            onOpenSettings={openSettings}
             pushToast={pushToast}
             jumpRequest={jumpRequest}
           />
@@ -1116,6 +1114,7 @@ export default function App() {
           <SettingsModal
             open={settingsOpen}
             onClose={closeSettings}
+            meta={meta}
             onThemePreview={setThemePreview}
             user={user}
             mode={meta.mode}
@@ -1123,6 +1122,10 @@ export default function App() {
             onUpdated={handleUpdatedUser}
             onDemoData={applyData}
             onUndo={() => void handleUndo()}
+            onOpenImport={() => {
+              closeSettings();
+              setImportOpen(true);
+            }}
             pushToast={pushToast}
           />
           <ReplaceLurkModal

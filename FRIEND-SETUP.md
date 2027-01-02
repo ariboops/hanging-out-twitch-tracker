@@ -48,7 +48,7 @@ TWITCH_CLIENT_SECRET=your_client_secret
 
 Replace `your_client_id` and `your_client_secret` with the values from your Twitch app. Do not use quotes. Save the file.
 
-Closing the window only hides the app in the tray. Right-click the Hanging Out tray icon and select **Quit**, then open the app again. Sign in, open **Settings**, and look at the **Twitch key check** at the top. It shows **Ready** when `config.env` is found and both keys are read. Then select **Import** in the sidebar, and select **Connect Twitch and import**. Approve access on Twitch.
+Closing the window only hides the app in the tray. Right-click the Hanging Out tray icon and select **Quit**, then open the app again. Sign in and open **Settings**. The **Twitch key check** at the top shows **Ready** when `config.env` is found and both keys are read. Then select **Import follows** in Settings, and select **Connect Twitch and import**. Approve access on Twitch.
 
 If Twitch shows a redirect URL error, compare the URL in your Twitch app with the address in the Import window. Every character must match, including `http`, `localhost`, port `43117`, and the path. Do not add a trailing slash.
 
@@ -86,6 +86,6 @@ https://your-app.example.com/api/twitch/import/callback
 
 Replace the example with your real public HTTPS address. It must match `PUBLIC_URL` and end with `/api/twitch/import/callback`. You can add this URL to the same Twitch app as the desktop callback, or make a separate Twitch app for the web version. Save the Twitch app.
 
-7. Open your public address, create an account, select **Import**, and select **Connect Twitch and import**. Approve access on Twitch.
+7. Open your public address, create an account, open **Settings**, select **Import follows**, and select **Connect Twitch and import**. Approve access on Twitch.
 
 Keep your Twitch keys in the host's environment settings. Do not put them in a committed `.env` file.
