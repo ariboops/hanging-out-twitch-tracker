@@ -295,9 +295,15 @@ try {
     'desktop metadata reports Twitch mode, desktop mode and the fixed callback',
     meta.desktop === true &&
       meta.callbackUrl === DESKTOP_CALLBACK_URL &&
-      Object.keys(meta).sort().join(',') === 'callbackUrl,demoAvailable,desktop,emailResetAvailable,mode,twitchConfigured' &&
+      Object.keys(meta)
+        .sort()
+        .join(',') ===
+        'callbackUrl,configFileFound,demoAvailable,desktop,emailResetAvailable,mode,twitchClientIdRead,twitchClientSecretRead,twitchConfigured' &&
       meta.mode === 'twitch' &&
       meta.twitchConfigured === true &&
+      meta.twitchClientIdRead === true &&
+      meta.twitchClientSecretRead === true &&
+      meta.configFileFound === false &&
       meta.demoAvailable === false &&
       meta.emailResetAvailable === false,
     JSON.stringify(meta),
