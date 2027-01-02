@@ -40,9 +40,6 @@ module.exports = {
     'package.json',
   ],
 
-  // Put the friend setup guide in the installed folder beside the app.
-  extraFiles: ['FRIEND-SETUP.md'],
-
   // The embedded server is loaded with a dynamic ESM import. Keeping the app
   // unpacked avoids ESM-in-asar problems and lets the server read its files normally.
   asar: false,
@@ -51,6 +48,8 @@ module.exports = {
   win: {
     target: ['nsis'],
     icon: 'build/icon.ico',
+    // Put the friend setup guide in the installed folder beside the app.
+    extraFiles: ['FRIEND-SETUP.md'],
     artifactName: 'HangingOut-Setup-${version}-${arch}.${ext}',
   },
 
@@ -68,6 +67,9 @@ module.exports = {
   mac: {
     target: ['dmg'],
     icon: 'build/icon.icns',
+    // On macOS, extraFiles copies into Contents and breaks codesign. Keep the
+    // friend setup guide inside Resources, which is part of the signed app.
+    extraResources: ['FRIEND-SETUP.md'],
     category: 'public.app-category.social-networking',
     artifactName: 'HangingOut-${version}-${arch}.${ext}',
     gatekeeperAssess: false,
@@ -88,6 +90,8 @@ module.exports = {
   linux: {
     target: ['AppImage', 'deb'],
     icon: 'build/icons',
+    // Put the friend setup guide in the installed folder beside the app.
+    extraFiles: ['FRIEND-SETUP.md'],
     category: 'AudioVideo',
     executableName: 'hanging-out',
     syncDesktopName: true,
